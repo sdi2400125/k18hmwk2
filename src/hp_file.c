@@ -18,7 +18,7 @@
     }                         \
   }
 
-void cleanup(BF_Block **block, int filedesc, int type) {
+static void cleanup(BF_Block **block, int filedesc, int type) {
   BF_ErrorCode err;
   if(type == 3) {
   err = BF_UnpinBlock(*block);

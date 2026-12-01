@@ -29,6 +29,7 @@ typedef enum TYPE_OF_INDEX {
 
 typedef struct {
     TYPE_OF_INDEX type;
+    char filename[128];
     int attrLength;
     int lastBlockID;
     int maxEntriesPerBlock;
