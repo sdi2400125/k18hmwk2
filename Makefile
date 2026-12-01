@@ -3,6 +3,7 @@
 #   make         -> μεταγλώττιση όλων των εκτελέσιμων
 #   make myheap  -> μόνο το ./bin/myheap
 #   make bf      -> μόνο το ./bin/bf_main
+#   make isam    -> μόνο το ./bin/my_isam
 #   make clean   -> διαγραφή εκτελέσιμων, object files και αρχείων βάσης
 # ---------------------------------------------------------------------------
 
@@ -24,23 +25,27 @@ LDLIBS  := -lbf
 # Εκτελέσιμα
 MYHEAP_TARGET := $(BIN_DIR)/myheap
 BF_TARGET     := $(BIN_DIR)/bf_main
-TARGETS       := $(MYHEAP_TARGET) $(BF_TARGET)
+ISAM_TARGET   := $(BIN_DIR)/my_isam
+TARGETS       := $(MYHEAP_TARGET) $(BF_TARGET) $(ISAM_TARGET)
 
 # Object files
 COMMON_OBJS := $(OBJ_DIR)/record.o $(OBJ_DIR)/block_records.o
 MYHEAP_OBJS := $(COMMON_OBJS) $(OBJ_DIR)/hp_file.o $(OBJ_DIR)/myheap.o
 BF_OBJS     := $(COMMON_OBJS) $(OBJ_DIR)/bf_main.o
+ISAM_OBJS   := $(COMMON_OBJS) $(OBJ_DIR)/isam.o $(OBJ_DIR)/my_isam.o
 
 # Κάθε object ξαναμεταγλωττίζεται όταν αλλάξει οποιοδήποτε header
 HEADERS := $(wildcard $(INC_DIR)/*.h)
 
-.PHONY: all myheap bf clean
+.PHONY: all myheap bf isam clean
 
-all: myheap bf
+all: myheap bf isam
 
 myheap: $(MYHEAP_TARGET)
 
 bf: $(BF_TARGET)
+
+isam: $(ISAM_TARGET)
 
 # Σύνδεση
 
@@ -52,6 +57,10 @@ $(BF_TARGET): $(BF_OBJS) | $(BIN_DIR) $(DB_DIR)
 	@echo "Linking bf_main ..."
 	$(CC) $^ $(LDFLAGS) $(LDLIBS) -o $@
 
+$(ISAM_TARGET): $(ISAM_OBJS) | $(BIN_DIR) $(DB_DIR)
+	@echo "Linking my_isam ..."
+	$(CC) $^ $(LDFLAGS) $(LDLIBS) -o $@
+
 # Μεταγλώττιση
 
 # Πηγαία αρχεία της υλοποίησης
@@ -59,7 +68,7 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c $(HEADERS) | $(OBJ_DIR)
 	@echo "Compiling $< ..."
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# Προγράμμα παραδείγματος
+# Πρόγραμμα παραδείγματος
 $(OBJ_DIR)/%.o: $(EX_DIR)/%.c $(HEADERS) | $(OBJ_DIR)
 	@echo "Compiling $< ..."
 	$(CC) $(CFLAGS) -c $< -o $@

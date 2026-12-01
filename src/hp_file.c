@@ -319,7 +319,7 @@ HP_ErrorCode HP_PrintAllEntries(int fileDesc, char *fieldName, void *value) {
            (strcmp(fieldName, "lastname") == 0 && strcmp(record.lastname, (char *)value) == 0) ||
            (strcmp(fieldName, "postcode") == 0 && record.postcode == *(int *)value) ||
            (strcmp(fieldName, "city") == 0 && strcmp(record.city, (char *)value) == 0)) {
-          printRecord(&record);
+          printRecord(record);
         }
       }
       err = BF_UnpinBlock(block);

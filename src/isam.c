@@ -17,29 +17,6 @@ typedef struct {
 static OpenFile open_files[BF_MAX_OPEN_FILES] = {0};  /* πίνακας με τα metadata των ανοιχτών αρχείων σωρού */
 
 static void cleanup(BF_Block **block, int filedesc, int type) {
-  BF_ErrorCode err;
-  if(type == 3) {
-  err = BF_UnpinBlock(*block);
-  if (err != BF_OK) {
-    BF_PrintError(err);
-    err = BF_CloseFile(filedesc);
-    if (err != BF_OK) {
-      BF_PrintError(err);
-    }
-    return;
-  }
-  }
-  if (type >= 2) {
-  BF_Block_Destroy(block);
-  }
-  err = BF_CloseFile(filedesc);
-  if (err != BF_OK) {
-    BF_PrintError(err);
-  }
-  return;
-}
-
-static void cleanup(BF_Block **block, int filedesc, int type) {
     BF_ErrorCode err;
 
     if (type == 3) {
