@@ -142,8 +142,8 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     }
     BF_Block *block;
     ISAM_ENTRY entry;
-    entry.key = entryValue;
-    entry.blockID = entryBlockID;
+    memcpy(entry.key, entryValue, open_files[i].info->attrLength);
+    entry.blockID = *(int *)entryBlockID;
     if (open_files[i].info->lastBlockID == 0 || open_files[i].info->numeric_id == open_files[i].info->maxEntriesPerBlock) {
         BF_Block_Init(&block);
         BF_ErrorCode err = BF_AllocateBlock(IndexFileDesc, block);
@@ -162,7 +162,6 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
         BF_Block_Init(&block);
         BF_ErrorCode err = BF_GetBlock(IndexFileDesc, open_files[i].info->lastBlockID, block);
         if (err != BF_OK) {
-            BF_UnpinBlock(block);
             BF_Block_Destroy(&block);
             return ISAM_ERROR;
         }
@@ -175,7 +174,6 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
         open_files[i].info->numeric_id++;
     }
     BF_Block_SetDirty(open_files[i].metadata_block);
-    BF_Block_SetDirty(block);
     BF_UnpinBlock(block);
     BF_Block_Destroy(&block);
     return ISAM_OK;

@@ -39,8 +39,8 @@ typedef struct {
 } ISAM_INFO;
 
 typedef struct {
-    void *key;
-    void *blockID;
+    char key[25];
+    int blockID;
 } ISAM_ENTRY;
 
 // δημιουργία και κατάλληλη
