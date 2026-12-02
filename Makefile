@@ -37,7 +37,7 @@ ISAM_OBJS   := $(COMMON_OBJS) $(OBJ_DIR)/isam.o $(OBJ_DIR)/my_isam.o
 # Κάθε object ξαναμεταγλωττίζεται όταν αλλάξει οποιοδήποτε header
 HEADERS := $(wildcard $(INC_DIR)/*.h)
 
-.PHONY: all myheap bf isam clean
+.PHONY: all myheap bf isam clean run
 
 all: myheap bf isam
 
@@ -46,6 +46,7 @@ myheap: $(MYHEAP_TARGET)
 bf: $(BF_TARGET)
 
 isam: $(ISAM_TARGET)
+
 
 # Σύνδεση
 
@@ -75,9 +76,16 @@ $(OBJ_DIR)/%.o: $(EX_DIR)/%.c $(HEADERS) | $(OBJ_DIR)
 
 # Κατάλογοι εξόδου
 
-# δημιουργούνται μία φορά, χωρίς να προκαλούν rebuild
+# Δημιουργούνται μία φορά, χωρίς να προκαλούν rebuild
 $(BIN_DIR) $(OBJ_DIR) $(DB_DIR):
 	mkdir -p $@
+
+# Τρέξιμο προγράμματος
+
+run: myheap
+		@echo "Running myheap..."
+		rm -f $(DB_DIR)/*.db
+		./bin/myheap -i inputs/records.txt
 
 # Καθαρισμός
 
