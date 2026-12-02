@@ -146,7 +146,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc);
 // Μια νέα αναζήτηση ξεκινά όταν η ISAM_GetNextEntry κληθεί με διαφορετικό value ή
 // operation από την προηγούμενη κλήση, ή όταν η προηγούμενη κλήση επέστρεψε
 // ISAM_EOVAL. Διαφορετικά συνεχίζει από το σημείο όπου σταμάτησε.
-ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlοkID);
+ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlokID);
 
 // Η ISAM_PrintError βοηθά στην εκτύπωση σφαλμάτων που μπορεί να υπάρξουν στις
 // κλήσεις συναρτήσεων του επιπέδου ISAM. H ISAM_PrintError() εκτυπώνει στο

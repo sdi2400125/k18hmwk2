@@ -185,7 +185,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
     return ISAM_ERROR;
 }
 
-ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlοkID) {
+ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID) {
     return ISAM_ERROR;
 }
 

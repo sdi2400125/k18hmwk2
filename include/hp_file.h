@@ -17,14 +17,20 @@ typedef enum HP_ErrorCode {
  * εγγραφών ανά μπλοκ, και ό,τι άλλο κρίνετε απαραίτητο - για παράδειγμα για τη
  * διαχείριση του iterator της HP_GetNextRecordWithID.
  */
+/* Υπογραφή στην αρχή του block 0 (ASCII "HPF1"). Η HP_OpenFile δέχεται ένα
+   αρχείο ως σωρό μόνο αν τη βρει στο πεδίο signature. */
+#define HP_SIGNATURE 0x48504631
+
 typedef struct HP_info {
   /* TODO: συμπληρώστε τα πεδία που χρειάζεστε */
+    int signature;  /* πρέπει να ισούται με HP_SIGNATURE σε κάθε αρχείο σωρού */
     bool is_heap_file;  /* true αν το αρχείο είναι σωρός, false αλλιώς */
     int count;  /* πλήθος εγγραφών στο αρχείο */
     int max_num_of_records;  /* μέγιστο πλήθος εγγραφών ανά μπλοκ */
     int numeric_id;  /* αριθμητικό id για τον iterator */
     int top_slot;
 } HP_info;
+
 
 /* Δημιουργεί και αρχικοποιεί ένα άδειο αρχείο σωρού με όνομα fileName. Αν το
    αρχείο υπάρχει ήδη, επιστρέφεται κωδικός λάθους. */
@@ -75,3 +81,4 @@ HP_ErrorCode HP_GetNextRecordWithID(
     void *value                 /* η τιμή του id που αναζητείται */);
 
 #endif  // HP_FILE_H
+ 
