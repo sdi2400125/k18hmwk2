@@ -18,7 +18,7 @@
     }                         \
   }
 
-static void cleanup(BF_Block **block, int filedesc, int type) {
+void cleanup(BF_Block **block, int filedesc, int type) {
   BF_ErrorCode err;
   if(type == 3) {
   err = BF_UnpinBlock(*block);
@@ -62,6 +62,7 @@ HP_ErrorCode HP_CreateFile(const char *fileName) {
   BF_Block *block;
   BF_Block_Init(&block);
   HP_info info = {0};  
+  info.signature = HP_SIGNATURE;
   info.is_heap_file = true;
   info.count = 0;
   info.max_num_of_records = RECORDS_PER_BLOCK;;
@@ -117,7 +118,7 @@ HP_ErrorCode HP_OpenFile(const char *fileName, int *fileDesc) {
 
     HP_info *info = (HP_info *)BF_Block_GetData(block);
 
-    if (!info->is_heap_file) {
+    if (info->signature != HP_SIGNATURE || !info->is_heap_file) {
         err = BF_UnpinBlock(block);
         if (err != BF_OK) {
             BF_PrintError(err);

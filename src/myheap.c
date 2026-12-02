@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "bf.h"
+#include "block_records.h"
 #include "hp_file.h"
 #include "record.h"
 
@@ -117,6 +118,59 @@ static void printAllWithId(int fileDesc, int id) {
   printf("Βρέθηκαν %d εγγραφές (τέλος: HP_EOF)\n", found);
 }
 
+/* Διαβάζει με την HP_GetEntry μία εγγραφή που ΥΠΑΡΧΕΙ και την τυπώνει. */
+static void printEntry(int fileDesc, int blockId, int position) {
+  Record record;
+  HP_OR_DIE(HP_GetEntry(fileDesc, blockId, position, &record));
+  printf("Block %d, θέση %d: ", blockId, position);
+  printRecord(record);
+}
+
+/* Καλεί την HP_GetEntry για θέση που ΔΕΝ περιέχει εγγραφή και ελέγχει ότι
+   επιστρέφεται HP_ERROR. Σε διαφορετική περίπτωση τερματίζει το πρόγραμμα. */
+static void expectNoEntry(int fileDesc, int blockId, int position) {
+  Record record;
+  HP_ErrorCode code = HP_GetEntry(fileDesc, blockId, position, &record);
+  if (code != HP_ERROR) {
+    fprintf(stderr, "Απροσδόκητη επιτυχία στο block %d, θέση %d\n", blockId,
+            position);
+    exit(EXIT_FAILURE);
+  }
+  printf("Block %d, θέση %d (δεν υπάρχει εγγραφή): HP_ERROR, όπως αναμενόταν\n",
+         blockId, position);
+}
+
+/* Επιδεικνύει την HP_GetEntry για οποιοδήποτε πλήθος εγγραφών n. Οι θέσεις
+   υπολογίζονται από το n και το RECORDS_PER_BLOCK. Το block 0 περιέχει
+   μεταδεδομένα, άρα οι εγγραφές ξεκινούν από το block 1 και οι θέσεις
+   αριθμούνται από το 0. */
+static void demoGetEntry(int fileDesc, int n) {
+  printf("\n-- HP_GetEntry --\n");
+
+  if (n == 0) {
+    /* Άδειο αρχείο: δεν υπάρχει καμία εγγραφή */
+    expectNoEntry(fileDesc, 1, 0);
+    return;
+  }
+
+  int lastBlock = (n - 1) / RECORDS_PER_BLOCK + 1;
+  int inLast = n - (lastBlock - 1) * RECORDS_PER_BLOCK; /* εγγραφές στο τελευταίο block */
+
+  /* Η πρώτη και η τελευταία εγγραφή του αρχείου */
+  printEntry(fileDesc, 1, 0);
+  printEntry(fileDesc, lastBlock, inLast - 1);
+
+  /* Η πρώτη θέση που δεν περιέχει εγγραφή: ελεύθερη θέση του τελευταίου
+     block, ή θέση 0 του επόμενου block αν το τελευταίο είναι γεμάτο */
+  if (inLast < RECORDS_PER_BLOCK)
+    expectNoEntry(fileDesc, lastBlock, inLast);
+  else
+    expectNoEntry(fileDesc, lastBlock + 1, 0);
+
+  /* Θέση εκτός χωρητικότητας του block */
+  expectNoEntry(fileDesc, 1, RECORDS_PER_BLOCK);
+}
+
 int main(int argc, char *argv[]) {
   const char *inputName = parseArgs(argc, argv);
   if (inputName == NULL) {
@@ -149,7 +203,7 @@ int main(int argc, char *argv[]) {
   }
   printf("Εισήχθησαν %d εγγραφές από το %s\n", inserted, inputName);
 
-  /* 3. HP_PrintAllEntries: όλες οι εγγραφές (value == NULL) */
+  /* HP_PrintAllEntries: όλες οι εγγραφές (value == NULL) */
   printf("\n-- HP_PrintAllEntries, όλες οι εγγραφές --\n");
   HP_OR_DIE(HP_PrintAllEntries(fileDesc, "id", NULL));
 
@@ -163,23 +217,13 @@ int main(int argc, char *argv[]) {
   printf("\n-- HP_PrintAllEntries, city = %s --\n", searchCity);
   HP_OR_DIE(HP_PrintAllEntries(fileDesc, "city", searchCity));
 
-  /* HP_GetEntry: μία εγγραφή με συγκεκριμένο (block, θέση) */
-  Record record;
-  printf("\n-- HP_GetEntry --\n");
-  HP_OR_DIE(HP_GetEntry(fileDesc, 1, 0, &record));
-  printf("Block 1, θέση 0: ");
-  printRecord(record);
-  HP_OR_DIE(HP_GetEntry(fileDesc, 2, 5, &record));
-  printf("Block 2, θέση 5: ");
-  printRecord(record);
+  /* HP_GetEntry: εγγραφές με συγκεκριμένο (block, θέση), υπολογισμένες από
+     το πλήθος των εγγραφών που εισήχθησαν */
+  demoGetEntry(fileDesc, inserted);
 
-  /* Θέση που δεν περιέχει εγγραφή: αναμένουμε HP_ERROR (όχι τερματισμό) */
-  HP_ErrorCode code = HP_GetEntry(fileDesc, 3, 5, &record);
-  printf("Block 3, θέση 5 (δεν υπάρχει εγγραφή): %s\n",
-         code == HP_ERROR ? "HP_ERROR, όπως αναμενόταν" : "ΑΠΡΟΣΔΟΚΗΤΟ");
-
-  /* HP_GetNextRecordWithID: iterator. Το id 151 υπάρχει 3 φορές και το id
-     405 δύο φορές στο δείγμα εισόδου. Το 999 δεν υπάρχει καθόλου. */
+  /* HP_GetNextRecordWithID: iterator. Στο δείγμα εισόδου το id 151 υπάρχει 3
+     φορές και το id 405 δύο φορές. Το 999 δεν υπάρχει καθόλου. Για άλλο
+     αρχείο εισόδου τα πλήθη που τυπώνονται θα είναι διαφορετικά. */
   printAllWithId(fileDesc, 151);
   printAllWithId(fileDesc, 405);
   printAllWithId(fileDesc, 999);
