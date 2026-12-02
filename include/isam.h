@@ -1,5 +1,6 @@
 #ifndef ISAM_H
 #define ISAM_H
+#include <stdbool.h>
 
 typedef enum ISAM_ErrorCode {
     ISAM_OK,
@@ -33,7 +34,14 @@ typedef struct {
     int attrLength;
     int lastBlockID;
     int maxEntriesPerBlock;
+    int numeric_id; 
+    bool isSorted;
 } ISAM_INFO;
+
+typedef struct {
+    void *key;
+    void *blockID;
+} ISAM_ENTRY;
 
 // δημιουργία και κατάλληλη
 // αρχικοποίηση ενός άδειου αρχείου δεικτοδότησης με όνομα fileName-attrName.isam.
@@ -48,9 +56,10 @@ typedef struct {
 ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, const int attrLen);
 
 // διαγράφει από το σύστημα αρχείων την οντότητα
-// με το όνομα IndexFileName. Ένα τέτοιο αρχείο μπορεί να είναι το “customerlastname.isam” και δεν μπορεί να διαγραφεί εφόσον υπάρχουν ενεργά
+// με το όνομα IndexFileName. Ένα τέτοιο αρχείο μπορεί
+// να είναι το “customerlastname.isam” και δεν μπορεί να διαγραφεί εφόσον υπάρχουν ενεργά
 // ανοίγματα/λειτουργίες σε αυτό. Αν η συνάρτηση είναι επιτυχής, επιστρέφει ISAM_OK,
-// αλλιώς επιστρέφει κάποιον κωδικό λάθους. 
+// αλλιώς επιστρέφει κάποιον κωδικό λάθους.
 ISAM_ErrorCode ISAM_DestroyIndex(const char *IndexFileName);
 
 // ανοίγει το αρχείο με όνομα IndexFileName (π.χ.
@@ -89,7 +98,7 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
 
 // Αν τα περιεχόμενα του ευρετηρίου με περιγραφέα IndexFileDesc δεν είναι
 // ταξινομημένα, η συνάρτηση ISAM_SortAscending αναδιατάσσει όλες τις καταχωρήσεις
-// που διαθέτει το αρχείο σε ανιούσα τάξη ακολουθώντας είτε απλό αριθμητικό 
+// που διαθέτει το αρχείο σε ανιούσα τάξη ακολουθώντας είτε απλό αριθμητικό
 // η άλφααριθμητικό τρόπο ανάλογα με το attribute που έχει χρησιμοποιηθεί στο ορισμό του
 // αρχείου. Αναμένεται ότι external sorting θα πρέπει να υλοποιηθεί για αυτή την
 // λειτουργία το οποίο πάντα δουλεύει με το περιορισμένο αριθμό buffers που υπάρχουν.
@@ -106,8 +115,7 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
 // ταυτόχρονα περισσότερα από ISAM_BUFFERS_FOR_SORTING μπλοκ για την ταξινόμηση.
 // Σε αυτά, δεν μετράνε τα μπλοκ μετα-δεδομένων που μένουν pinned όσο τα αρχεία είναι
 // ανοιχτά. Η ταξινόμηση μέσα στη μνήμη γίνεται πάνω στα δεδομένα των pinned μπλοκ
-// και όχι σε βοηθητικούς πίνακες 1
-// .
+// και όχι σε βοηθητικούς πίνακες 1.
 // Αν το ευρετήριο είναι ήδη ταξινομημένο, η κλήση δεν κάνει καμία αλλαγή και
 // επιστρέφει ISAM_OK.
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc);

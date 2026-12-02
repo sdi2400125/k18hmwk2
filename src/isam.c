@@ -7,6 +7,7 @@
 #include "hp_file.h"
 #include "record.h"
 #include "isam.h"
+#include "block_isam.h"
 
 typedef struct {
     bool is_open;
@@ -70,6 +71,7 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
     info.attrLength = attrLen;
     info.lastBlockID = 0;
     info.maxEntriesPerBlock = BF_BLOCK_SIZE / (attrLen + sizeof(int));
+    info.isSorted = false;
 
     err = BF_CreateFile(info.filename);
     if (err != BF_OK) {
@@ -126,7 +128,57 @@ ISAM_ErrorCode ISAM_CloseIndexFile(int IndexFileDesc) {
 }
 
 ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entryBlockID) {
-    return ISAM_ERROR;
+    int i;
+    for (i = 0; i < BF_MAX_OPEN_FILES; i++) {
+        if (open_files[i].is_open && open_files[i].fileDesc == IndexFileDesc) {
+            break;
+        }
+    }
+    if (i == BF_MAX_OPEN_FILES) {
+        return ISAM_ERROR;
+    }
+    if (open_files[i].info->isSorted) {
+        return ISAM_ERROR;
+    }
+    BF_Block *block;
+    ISAM_ENTRY entry;
+    entry.key = entryValue;
+    entry.blockID = entryBlockID;
+    if (open_files[i].info->lastBlockID == 0 || open_files[i].info->numeric_id == open_files[i].info->maxEntriesPerBlock) {
+        BF_Block_Init(&block);
+        BF_ErrorCode err = BF_AllocateBlock(IndexFileDesc, block);
+        if (err != BF_OK) {
+            BF_Block_Destroy(&block);
+            return ISAM_EOVAL;
+        }
+        int ret = blockSetISAMentry(block, 0, entry);
+        if (ret != 0) {
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+        open_files[i].info->lastBlockID++;
+        open_files[i].info->numeric_id = 1;        
+    } else {
+        BF_Block_Init(&block);
+        BF_ErrorCode err = BF_GetBlock(IndexFileDesc, open_files[i].info->lastBlockID, block);
+        if (err != BF_OK) {
+            BF_UnpinBlock(block);
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+        int ret = blockSetISAMentry(block, open_files[i].info->numeric_id, entry);
+        if (ret != 0) {
+            BF_UnpinBlock(block);
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+        open_files[i].info->numeric_id++;
+    }
+    BF_Block_SetDirty(open_files[i].metadata_block);
+    BF_Block_SetDirty(block);
+    BF_UnpinBlock(block);
+    BF_Block_Destroy(&block);
+    return ISAM_OK;
 }
 
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
