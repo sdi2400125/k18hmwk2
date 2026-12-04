@@ -33,7 +33,6 @@ typedef struct {
     char filename[128];
     int attrLength;
     int lastBlockID;
-    int maxEntriesPerBlock;
     int numeric_id; 
     bool isSorted;
 } ISAM_INFO;
