@@ -84,7 +84,7 @@ $(BIN_DIR) $(OBJ_DIR) $(DB_DIR):
 
 run: myheap
 		@echo "Running myheap..."
-		rm -f $(DB_DIR)/*.db
+		rm -f $(DB_DIR)/*.db 
 		./bin/myheap -i inputs/records.txt
 
 # Καθαρισμός

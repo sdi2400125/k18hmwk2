@@ -76,6 +76,7 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
     info.attrLength = attrLen;
     info.lastBlockID = 0;
     info.isSorted = false;
+    info.magic = ISAM_MAGIC; // Ορίζουμε το magic number για να αναγνωρίζουμε το αρχείο ως ISAM
 
     err = BF_CreateFile(info.filename);
     if (err != BF_OK) {
@@ -89,6 +90,7 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
         BF_PrintError(err);
         cleanup(&block, filedesc, 2);
         return ISAM_ERROR;
+
     }
 
     err = BF_AllocateBlock(filedesc, block);
@@ -124,11 +126,100 @@ ISAM_ErrorCode ISAM_DestroyIndex(const char *IndexFileName) {
 }
 
 ISAM_ErrorCode ISAM_OpenIndexFile(const char *IndexFileName, int *IndexFileDesc) {
-    return ISAM_ERROR;
+    int i;
+    // Βρίσκουμε ελεύθερη θέση στον πίνακα open_files 
+    for (i = 0; i < BF_MAX_OPEN_FILES; i++) {
+        if (!open_files[i].is_open) {
+            break;
+        }
+    }
+    
+    // Αν δεν βρέθηκε ελεύθερη θέση, επιστρέφουμε σφάλμα
+    if (i == BF_MAX_OPEN_FILES)
+        return ISAM_ERROR;
+    
+    // Ανοίγουμε το αρχείο ISAM   
+    BF_ErrorCode err =BF_OpenFile(IndexFileName, IndexFileDesc);
+    if (err != BF_OK) {
+        BF_PrintError(err);
+        return ISAM_ERROR;
+    }
+
+    BF_Block *block;
+    BF_Block_Init(&block);
+    err = BF_GetBlock(*IndexFileDesc, 0, block);
+    
+    // Αν δεν μπορούμε να πάρουμε το πρώτο μπλοκ, επιστρέφουμε σφάλμα
+    if (err != BF_OK) {
+        BF_PrintError(err);
+        BF_Block_Destroy(&block);
+        BF_CloseFile(*IndexFileDesc);
+        return ISAM_ERROR;
+    }
+
+    ISAM_INFO *info = (ISAM_INFO *)BF_Block_GetData(block);
+    
+    // Ελέγχουμε αν το αρχείο είναι έγκυρο ISAM αρχείο μέσω το magic number
+    if (info->magic != ISAM_MAGIC ) { 
+        err = BF_UnpinBlock(block);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+        }
+        BF_Block_Destroy(&block);
+        BF_CloseFile(*IndexFileDesc);
+        return ISAM_ERROR;
+    }
+
+
+    open_files[i].is_open = true;
+    open_files[i].fileDesc = *IndexFileDesc;
+    open_files[i].info = info;      
+    open_files[i].metadata_block = block;     
+    open_files[i].iterator_active = false;
+    open_files[i].current_block = 1;
+    open_files[i].current_position = 0;
+    open_files[i].last_operation = 0;         
+   
+    return ISAM_OK;
 }
 
 ISAM_ErrorCode ISAM_CloseIndexFile(int IndexFileDesc) {
-    return ISAM_ERROR;
+    int i;
+    for (i = 0; i < BF_MAX_OPEN_FILES; i++) {
+        if (open_files[i].is_open &&
+            open_files[i].fileDesc == IndexFileDesc) {
+            break;
+        }
+    }
+    
+    // Αν δεν βρέθηκε το αρχείο, επιστρέφουμε σφάλμα
+    if (i == BF_MAX_OPEN_FILES) 
+        return ISAM_ERROR;
+    
+    // Απελευθερώνουμε το block 0 
+    BF_Block *block = open_files[i].metadata_block;
+    BF_ErrorCode err = BF_UnpinBlock(open_files[i].metadata_block);
+
+    if (err != BF_OK) {
+        BF_PrintError(err);
+        return ISAM_ERROR;
+    }
+
+    BF_Block_Destroy(&block);
+
+    //=Καθαρίζουμε την θέση στο open_files
+    open_files[i].is_open = false;
+    open_files[i].info = NULL;
+    open_files[i].metadata_block = NULL;
+    err = BF_CloseFile(IndexFileDesc);
+
+    // Αν δεν κλείνει το αρχείο, επιστρέφουμε σφάλμα
+    if (err != BF_OK) {
+        BF_PrintError(err);
+        return ISAM_ERROR;
+    }
+
+    return ISAM_OK;
 }
 
 ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entryBlockID) {

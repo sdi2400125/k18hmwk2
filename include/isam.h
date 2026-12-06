@@ -17,6 +17,9 @@ typedef enum TYPE_OF_INDEX {
     ON_CITY
 } TYPE_OF_INDEX;
 
+
+#define ISAM_MAGIC 0x15A3F11E 
+
 // πληροφορίες για την δομή του όπως π.χ. τον αριθμό
 // των μπλοκ με καταχωρήσεις (αρχικά 0), τον αριθμό των ζευγαριών [key, blockid] που θα
 // μπορεί να αποθηκεύσει σε κάθε μπλοκ, την διεύθυνση του τελευταίου μπλοκ και
@@ -30,6 +33,7 @@ typedef enum TYPE_OF_INDEX {
 
 typedef struct {
     TYPE_OF_INDEX type;
+    int magic;
     char filename[128];
     int attrLength;
     int lastBlockID;
