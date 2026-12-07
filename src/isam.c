@@ -274,9 +274,223 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     return ISAM_OK;
 }
 
+//HELPER FUNCTIONS
+
+// HELPER 1: Συνάρτηση για σύγκριση δύο εγγραφών ISAM_ENTRY με βάση το κλειδί και το blockID
+static int cmp_entries(const ISAM_ENTRY *a, const ISAM_ENTRY *b, const ISAM_INFO *info) {
+    int c;
+    if (info->type == ON_ID || info->type == ON_POSTCODE) {
+        int key_a, key_b;
+        memcpy(&key_a, a->key, sizeof(int));
+        memcpy(&key_b, b->key, sizeof(int));
+        c = (key_a > key_b) - (key_a < key_b);
+    } else {
+        // Για τα υπόλοιπα attributes, συγκρίνουμε τα κλειδιά ως strings
+        c = strncmp(a->key, b->key, info->attrLength);
+        
+    }
+    if(c!=0) return c; 
+    
+
+    // Αν τα κλειδιά είναι ίσα, συγκρίνουμε τα blockID για να αποφύγουμε διπλές εγγραφέ
+    return (a->blockID > b->blockID) - (a->blockID < b->blockID); 
+}
+
+// HELPER 2: Συνάρτηση για εύρεση της πρώτης ελεύθερης θέσης στον πίνακα open_files
+static int first_slot(int fd) {
+    for (int i = 0; i < BF_MAX_OPEN_FILES; i++)
+        if (open_files[i].is_open && open_files[i].fileDesc == fd)
+            return i;
+    return -1;
+}
+
+// HELPER 3: Συνάρτηση για να επιστρέφει τον δείκτη σε μια εγγραφή ISAM_ENTRY σε ένα συγκεκριμένο index k
+static ISAM_ENTRY *entry_at(BF_Block **bufs, int k) {
+    return (ISAM_ENTRY *)(BF_Block_GetData(bufs[k / ENTRIES_PER_BLOCK])
+                          + (k % ENTRIES_PER_BLOCK) * sizeof(ISAM_ENTRY));
+}
+
+// HELPER 4: Συνάρτηση για ταξινόμηση των εγγραφών σε ένα σύνολο μπλοκ (run) με βάση το κλειδί και το blockID
+static void sort_in_place(BF_Block **bufs, int n, const ISAM_INFO *info) {
+    for (int k = 1; k < n; k++) {
+        ISAM_ENTRY tmp = *entry_at(bufs, k);
+        int j = k - 1;
+        while (j >= 0 && cmp_entries(entry_at(bufs, j), &tmp, info) > 0) {
+            *entry_at(bufs, j + 1) = *entry_at(bufs, j);
+            j--;
+        }
+        *entry_at(bufs, j + 1) = tmp;
+    }
+}
+
+// HELPER 5: Συνάρτηση για κατασκευή του directory του αρχείου ISAM μετά την ταξινόμηση των εγγραφών
+static ISAM_ErrorCode build_directory(int fd, int L, ISAM_INFO *info) {
+    int count;
+    BF_ErrorCode err = BF_GetBlockCounter(fd, &count);
+    if (err != BF_OK) {
+        BF_PrintError(err);
+        return ISAM_ERROR;
+    }
+    if (count != L + 1) return ISAM_ERROR;      // το αρχείο πρέπει να έχει μόνο 0..L
+
+    BF_Block *leaf, *dir;
+    BF_Block_Init(&leaf);
+    BF_Block_Init(&dir);
+    int idx = 0;
+    bool dir_pinned = false;                     // κρατάμε αν το dir έχει pinned μπλοκ
+    ISAM_ErrorCode result = ISAM_OK;             // το αποτέλεσμα, με ένα μόνο return στο τέλος
+
+    for (int j = 1; j <= L; j++) {
+        ISAM_ENTRY first = {0};
+
+        err = BF_GetBlock(fd, j, leaf);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            result = ISAM_ERROR;
+            break;
+        }
+        int ret = blockGetISAMentry(leaf, 0, &first);
+        err = BF_UnpinBlock(leaf);               // unpin πάντα, ανεξάρτητα από το ret
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            result = ISAM_ERROR;
+            break;
+        }
+        if (ret != 0) {
+            result = ISAM_ERROR;
+            break;
+        }
+
+        if (idx % ENTRIES_PER_BLOCK == 0) {      // χρειάζεται νέο μπλοκ directory
+            if (dir_pinned) {
+                err = BF_UnpinBlock(dir);        // το προηγούμενο έχει ήδη SetDirty από το blockSet
+                dir_pinned = false;
+                if (err != BF_OK) {
+                    BF_PrintError(err);
+                    result = ISAM_ERROR;
+                    break;
+                }
+            }
+            err = BF_AllocateBlock(fd, dir);
+            if (err != BF_OK) {
+                BF_PrintError(err);
+                result = ISAM_ERROR;
+                break;
+            }
+            dir_pinned = true;
+        }
+
+        ISAM_ENTRY d = {0};
+        memcpy(d.key, first.key, sizeof(d.key));
+        d.blockID = j;
+        if (blockSetISAMentry(dir, idx % ENTRIES_PER_BLOCK, d) != 0) {
+            result = ISAM_ERROR;
+            break;
+        }
+        idx++;
+    }
+
+    // Κοινός καθαρισμός: τρέχει και στην επιτυχία και στην αποτυχία
+    if (dir_pinned) {
+        err = BF_UnpinBlock(dir);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            result = ISAM_ERROR;
+        }
+    }
+    BF_Block_Destroy(&leaf);
+    BF_Block_Destroy(&dir);
+
+    if (result == ISAM_OK) {
+        info->firstIndexBlock = L + 1;
+        info->numIndexBlocks  = (L + ENTRIES_PER_BLOCK - 1) / ENTRIES_PER_BLOCK;
+    }
+    return result;
+}
+
+// HELPER 6: Συνάρτηση για ταξινόμηση των εγγραφών σε runs και συγχώνευση τους σε ένα ταξινομημένο αρχείο ISAM
+static ISAM_ErrorCode sort_runs(int fd, int L, int total_entries, const ISAM_INFO *info) {
+    BF_Block *bufs[ISAM_BUFFERS_FOR_SORTING];
+    for (int j = 0; j < ISAM_BUFFERS_FOR_SORTING; j++)
+        BF_Block_Init(&bufs[j]);
+
+    for (int start = 1; start <= L; start += ISAM_BUFFERS_FOR_SORTING) {
+        int m = L - start + 1;                       // πόσα μπλοκ μένουν
+        if (m > ISAM_BUFFERS_FOR_SORTING) m = ISAM_BUFFERS_FOR_SORTING;
+
+        for (int j = 0; j < m; j++){
+            BF_ErrorCode err = BF_GetBlock(fd, start + j, bufs[j]);     
+            if (err != BF_OK){
+                BF_PrintError(err);
+                // Κάνουμε unpin όσα είναι ήδη pinned και destroy τα blocks 
+                for (int k = 0; k < j; k++){
+                    BF_UnpinBlock(bufs[k]);
+                    BF_Block_Destroy(&bufs[k]);
+                }
+                return ISAM_ERROR;
+            }
+        }
+
+        int n = m * ENTRIES_PER_BLOCK;               // entries της ομάδας
+        if (start + m - 1 == L)                      // περιέχει το τελευταίο μπλοκ
+            n = (m - 1) * ENTRIES_PER_BLOCK + info->numeric_id;
+
+        sort_in_place(bufs, n, info);
+
+        for (int j = 0; j < m; j++) {
+            BF_Block_SetDirty(bufs[j]);
+            BF_UnpinBlock(bufs[j]);
+        }
+    }
+
+    for (int j = 0; j < ISAM_BUFFERS_FOR_SORTING; j++)
+        BF_Block_Destroy(&bufs[j]);
+    return ISAM_OK;
+
+}
+
+
+
+
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
+    int i = first_slot(IndexFileDesc);
+    if(i < 0)
+        return ISAM_ERROR;
+    
+    ISAM_INFO *info = open_files[i].info;
+
+    //Ηδη ταξινομημένο καμία αλλαγή
+    if(open_files[i].info->isSorted)
+        return ISAM_OK;
+    
+
+    int LastbockID = info->lastBlockID;
+    if(LastbockID == 0 ){
+        info->isSorted = true;
+        BF_Block_SetDirty(open_files[i].metadata_block);
+        return ISAM_OK;
+    }
+
+    // Τα συνολικά entries υπολογίζονται από τον αριθμο των μπλοκ και τον αριθμό των entries στο τελευταίο μπλοκ
+    int total_entries = (LastbockID - 1) * ENTRIES_PER_BLOCK + info->numeric_id;
+
+    if (sort_runs(IndexFileDesc, LastbockID, total_entries, info) != ISAM_OK)
+    return ISAM_ERROR;
+
+    if (LastbockID > ISAM_BUFFERS_FOR_SORTING) {
+    // external_merge
     return ISAM_ERROR;
 }
+
+    if (build_directory(IndexFileDesc, LastbockID, info) != ISAM_OK)
+        return ISAM_ERROR;
+
+    info->isSorted = true;                       // μόνο αφού έχει χτιστεί το directory
+    BF_Block_SetDirty(open_files[i].metadata_block);
+    return ISAM_OK;
+}
+
+
 
 static ISAM_ErrorCode sorted_next_entry(int i, int *retBlockID) {
     return ISAM_ERROR;

@@ -38,6 +38,8 @@ typedef struct {
     int attrLength;
     int lastBlockID;
     int numeric_id; 
+    int firstIndexBlock;
+    int numIndexBlocks;
     bool isSorted;
 } ISAM_INFO;
 
@@ -122,6 +124,8 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
 // Αν το ευρετήριο είναι ήδη ταξινομημένο, η κλήση δεν κάνει καμία αλλαγή και
 // επιστρέφει ISAM_OK.
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc);
+
+#define ISAM_BUFFERS_FOR_SORTING 50
 
 // ISAM_GetNextEntry χρησιμοποιείται για να επιστρέψει το επόμενο
 // αριθμό μπλοκ στο αρχείο δεδομένων που προσδιορίζεται από κλειδί value σε
