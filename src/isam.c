@@ -490,10 +490,179 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
     return ISAM_OK;
 }
 
+static int compare_key_with_search(const ISAM_ENTRY *entry, int i) {
+    if (open_files[i].info->type == ON_ID || open_files[i].info->type == ON_POSTCODE) {
+        int entry_key, search_int;
+        memcpy(&entry_key, entry->key, sizeof(int));
+        memcpy(&search_int, open_files[i].search_id, sizeof(int));
+        return (entry_key > search_int) - (entry_key < search_int);
+    }
+    return strncmp(entry->key, open_files[i].search_id, open_files[i].info->attrLength);
+}
 
+static ISAM_ErrorCode first_sorted_entry(int i) {
+    ISAM_INFO *info = open_files[i].info;
+    int last_data_block = info->lastBlockID;
+    if (last_data_block <= 0) {
+        return ISAM_EOVAL;
+    }
+
+    // Για operation 2 (<), σε ταξινομημένο αρχείο ξεκινάμε από το πρώτο entry του αρχείου
+    if (open_files[i].last_operation == 2) {
+        open_files[i].current_block = 1;
+        open_files[i].current_position = 0;
+        return ISAM_OK;
+    }
+
+    BF_Block *block;
+    BF_Block_Init(&block);
+
+    int candidate_leaf = 1;
+    int dir_entries_seen = 0;
+    int end_index_block = info->firstIndexBlock + info->numIndexBlocks;
+
+    // Ψάχνουμε στο directory το τελευταίο leaf block του οποίου το πρώτο κλειδί είναι <= search_id
+    for (int index = info->firstIndexBlock; index < end_index_block && dir_entries_seen < last_data_block; index++) {
+        BF_ErrorCode bf_err = BF_GetBlock(open_files[i].fileDesc, index, block);
+        if (bf_err != BF_OK) {
+            BF_PrintError(bf_err);
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+
+        for (int entry = 0; entry < ENTRIES_PER_BLOCK && dir_entries_seen < last_data_block; entry++) {
+            ISAM_ENTRY dir_entry = {0};
+            if (blockGetISAMentry(block, entry, &dir_entry) != 0) {
+                BF_UnpinBlock(block);
+                BF_Block_Destroy(&block);
+                return ISAM_ERROR;
+            }
+            dir_entries_seen++;
+
+            int cmp = compare_key_with_search(&dir_entry, i);
+            if (cmp <= 0) {
+                candidate_leaf = dir_entry.blockID;
+            } else {
+                break;
+            }
+        }
+
+        bf_err = BF_UnpinBlock(block);
+        if (bf_err != BF_OK) {
+            BF_PrintError(bf_err);
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+    }
+
+    // Τώρα προχωράμε στα data blocks από το candidate_leaf μέχρι το πρώτο entry που ικανοποιεί τη συνθήκη
+    for (int b = candidate_leaf; b <= last_data_block; b++) {
+        BF_ErrorCode bf_err = BF_GetBlock(open_files[i].fileDesc, b, block);
+        if (bf_err != BF_OK) {
+            BF_PrintError(bf_err);
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+
+        int num_entries = (b == last_data_block) ? info->numeric_id : ENTRIES_PER_BLOCK;
+        for (int pos = 0; pos < num_entries; pos++) {
+            ISAM_ENTRY data_entry = {0};
+            if (blockGetISAMentry(block, pos, &data_entry) != 0) {
+                BF_UnpinBlock(block);
+                BF_Block_Destroy(&block);
+                return ISAM_ERROR;
+            }
+
+            int cmp = compare_key_with_search(&data_entry, i);
+            bool match = (open_files[i].last_operation == 1 && cmp == 0) ||
+                         (open_files[i].last_operation == 3 && cmp > 0);
+
+            if (match) {
+                open_files[i].current_block = b;
+                open_files[i].current_position = pos;
+                BF_UnpinBlock(block);
+                BF_Block_Destroy(&block);
+                return ISAM_OK;
+            }
+
+            // Για ισότητα (==), αν περάσαμε το κλειδί (cmp > 0), δεν υπάρχει πλέον ταίριασμα
+            if (open_files[i].last_operation == 1 && cmp > 0) {
+                BF_UnpinBlock(block);
+                BF_Block_Destroy(&block);
+                return ISAM_EOVAL;
+            }
+        }
+
+        bf_err = BF_UnpinBlock(block);
+        if (bf_err != BF_OK) {
+            BF_PrintError(bf_err);
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+    }
+
+    BF_Block_Destroy(&block);
+    return ISAM_EOVAL;
+}
 
 static ISAM_ErrorCode sorted_next_entry(int i, int *retBlockID) {
-    return ISAM_ERROR;
+    BF_Block *block;
+    BF_Block_Init(&block);
+
+    if (open_files[i].current_block < 1 ||
+        open_files[i].current_block > open_files[i].info->lastBlockID) {
+        BF_Block_Destroy(&block);
+        return ISAM_EOVAL;
+    }
+
+    if (open_files[i].current_position >= ENTRIES_PER_BLOCK) {
+        open_files[i].current_block++;
+        open_files[i].current_position = 0;
+        if (open_files[i].current_block > open_files[i].info->lastBlockID) {
+            BF_Block_Destroy(&block);
+            return ISAM_EOVAL;
+        }
+    }
+
+    int ret = BF_GetBlock(open_files[i].fileDesc, open_files[i].current_block, block);
+    if (ret != BF_OK) {
+        BF_PrintError(ret);
+        BF_Block_Destroy(&block);
+        return ISAM_ERROR;
+    }
+
+    ISAM_ENTRY entry = {0};
+    ret = blockGetISAMentry(block, open_files[i].current_position, &entry);
+    if (ret != 0) {
+        BF_UnpinBlock(block);
+        BF_Block_Destroy(&block);
+        return ISAM_ERROR;
+    }
+
+    int cmp;
+    if (open_files[i].info->type == ON_ID || open_files[i].info->type == ON_POSTCODE) {
+        int entry_key, search_int;
+        memcpy(&entry_key, entry.key, sizeof(int));
+        memcpy(&search_int, open_files[i].search_id, sizeof(int));
+        cmp = (entry_key > search_int) - (entry_key < search_int);
+    } else {
+        cmp = strncmp(entry.key, open_files[i].search_id, open_files[i].info->attrLength);
+    }
+
+    if ((open_files[i].last_operation == 1 && cmp == 0) ||
+        (open_files[i].last_operation == 2 && cmp < 0) ||
+        (open_files[i].last_operation == 3 && cmp > 0)) {
+        *retBlockID = entry.blockID;
+        open_files[i].current_position++;
+        BF_UnpinBlock(block);
+        BF_Block_Destroy(&block);
+        return ISAM_OK;
+    }
+
+    open_files[i].current_position++;
+    BF_UnpinBlock(block);
+    BF_Block_Destroy(&block);
+    return ISAM_EOVAL;
 }
 
 static ISAM_ErrorCode serial_next_entry(int i, int *retBlockID) {
@@ -605,6 +774,9 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
 
         memcpy(open_files[i].search_id, search_key, sizeof(search_key));
         open_files[i].last_operation = operation;
+
+        if (open_files[i].info->isSorted)
+            return first_sorted_entry(i);
     }
 
     if (open_files[i].info->isSorted) {
