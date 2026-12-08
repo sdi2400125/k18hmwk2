@@ -139,8 +139,8 @@ int main(void) {
         if (!parse_record_line(line, &rec)) {
             continue;
         }
-
-        if (HP_InsertEntry(hp_fd, rec) != HP_OK) {
+        int BlockID = 0;
+        if (HP_InsertEntry(hp_fd, rec, &BlockID) != HP_OK) {
             fprintf(stderr, "HP_InsertEntry failed\n");
             fclose(fp);
             ISAM_CloseIndexFile(isam_fd);
@@ -153,8 +153,7 @@ int main(void) {
         int cur_len = attrLen;
         extract_key_and_len(&rec, attrName, &key_val, &cur_len);
 
-        int data_block_id = 1;
-        if (ISAM_InsertEntry(isam_fd, key_val, &data_block_id) != ISAM_OK) {
+        if (ISAM_InsertEntry(isam_fd, key_val, &BlockID) != ISAM_OK) {
             ISAM_PrintError("ISAM_InsertEntry failed");
             fclose(fp);
             ISAM_CloseIndexFile(isam_fd);

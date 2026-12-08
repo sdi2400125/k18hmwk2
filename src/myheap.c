@@ -90,7 +90,8 @@ static int insertFromFile(int fileDesc, const char *inputName) {
       fprintf(stderr, "Παράλειψη γραμμής %d (μη έγκυρη εγγραφή)\n", lineNo);
       continue;
     }
-    HP_OR_DIE(HP_InsertEntry(fileDesc, record));
+    int *blockid;
+    HP_OR_DIE(HP_InsertEntry(fileDesc, record, blockid));
     inserted++;
   }
 
