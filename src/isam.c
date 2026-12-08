@@ -500,63 +500,58 @@ static int compare_key_with_search(const ISAM_ENTRY *entry, int i) {
     return strncmp(entry->key, open_files[i].search_id, open_files[i].info->attrLength);
 }
 
-static ISAM_ErrorCode first_sorted_entry(int i) {
+static ISAM_ErrorCode first_sorted_entry(int i, int *retBlockID) {
     ISAM_INFO *info = open_files[i].info;
     int last_data_block = info->lastBlockID;
-    if (last_data_block <= 0) {
+    if (last_data_block <= 0 || retBlockID == NULL) {
         return ISAM_EOVAL;
-    }
-
-    // Για operation 2 (<), σε ταξινομημένο αρχείο ξεκινάμε από το πρώτο entry του αρχείου
-    if (open_files[i].last_operation == 2) {
-        open_files[i].current_block = 1;
-        open_files[i].current_position = 0;
-        return ISAM_OK;
     }
 
     BF_Block *block;
     BF_Block_Init(&block);
 
-    int candidate_leaf = 1;
-    int dir_entries_seen = 0;
-    int end_index_block = info->firstIndexBlock + info->numIndexBlocks;
+    int start_block = 1;
 
-    // Ψάχνουμε στο directory το τελευταίο leaf block του οποίου το πρώτο κλειδί είναι <= search_id
-    for (int index = info->firstIndexBlock; index < end_index_block && dir_entries_seen < last_data_block; index++) {
-        BF_ErrorCode bf_err = BF_GetBlock(open_files[i].fileDesc, index, block);
-        if (bf_err != BF_OK) {
-            BF_PrintError(bf_err);
-            BF_Block_Destroy(&block);
-            return ISAM_ERROR;
-        }
+    // Για operation 1 (==) και 3 (>), εντοπίζουμε το leaf block από το directory
+    if (open_files[i].last_operation != 2) {
+        int dir_entries_seen = 0;
+        int end_index_block = info->firstIndexBlock + info->numIndexBlocks;
 
-        for (int entry = 0; entry < ENTRIES_PER_BLOCK && dir_entries_seen < last_data_block; entry++) {
-            ISAM_ENTRY dir_entry = {0};
-            if (blockGetISAMentry(block, entry, &dir_entry) != 0) {
-                BF_UnpinBlock(block);
+        for (int index = info->firstIndexBlock; index < end_index_block && dir_entries_seen < last_data_block; index++) {
+            BF_ErrorCode bf_err = BF_GetBlock(open_files[i].fileDesc, index, block);
+            if (bf_err != BF_OK) {
+                BF_PrintError(bf_err);
                 BF_Block_Destroy(&block);
                 return ISAM_ERROR;
             }
-            dir_entries_seen++;
 
-            int cmp = compare_key_with_search(&dir_entry, i);
-            if (cmp <= 0) {
-                candidate_leaf = dir_entry.blockID;
-            } else {
-                break;
+            for (int entry = 0; entry < ENTRIES_PER_BLOCK && dir_entries_seen < last_data_block; entry++) {
+                ISAM_ENTRY dir_entry = {0};
+                if (blockGetISAMentry(block, entry, &dir_entry) != 0) {
+                    BF_UnpinBlock(block);
+                    BF_Block_Destroy(&block);
+                    return ISAM_ERROR;
+                }
+                dir_entries_seen++;
+
+                int cmp = compare_key_with_search(&dir_entry, i);
+                if (cmp <= 0) {
+                    start_block = dir_entry.blockID;
+                } else {
+                    break;
+                }
             }
-        }
 
-        bf_err = BF_UnpinBlock(block);
-        if (bf_err != BF_OK) {
-            BF_PrintError(bf_err);
-            BF_Block_Destroy(&block);
-            return ISAM_ERROR;
+            bf_err = BF_UnpinBlock(block);
+            if (bf_err != BF_OK) {
+                BF_PrintError(bf_err);
+                BF_Block_Destroy(&block);
+                return ISAM_ERROR;
+            }
         }
     }
 
-    // Τώρα προχωράμε στα data blocks από το candidate_leaf μέχρι το πρώτο entry που ικανοποιεί τη συνθήκη
-    for (int b = candidate_leaf; b <= last_data_block; b++) {
+    for (int b = start_block; b <= last_data_block; b++) {
         BF_ErrorCode bf_err = BF_GetBlock(open_files[i].fileDesc, b, block);
         if (bf_err != BF_OK) {
             BF_PrintError(bf_err);
@@ -575,17 +570,26 @@ static ISAM_ErrorCode first_sorted_entry(int i) {
 
             int cmp = compare_key_with_search(&data_entry, i);
             bool match = (open_files[i].last_operation == 1 && cmp == 0) ||
+                         (open_files[i].last_operation == 2 && cmp < 0) ||
                          (open_files[i].last_operation == 3 && cmp > 0);
 
             if (match) {
-                open_files[i].current_block = b;
-                open_files[i].current_position = pos;
+                *retBlockID = data_entry.blockID;
+
+                // Ετοιμάζουμε τον iterator για το αμέσως επόμενο entry
+                if (pos + 1 < num_entries) {
+                    open_files[i].current_block = b;
+                    open_files[i].current_position = pos + 1;
+                } else {
+                    open_files[i].current_block = b + 1;
+                    open_files[i].current_position = 0;
+                }
+
                 BF_UnpinBlock(block);
                 BF_Block_Destroy(&block);
                 return ISAM_OK;
             }
 
-            // Για ισότητα (==), αν περάσαμε το κλειδί (cmp > 0), δεν υπάρχει πλέον ταίριασμα
             if (open_files[i].last_operation == 1 && cmp > 0) {
                 BF_UnpinBlock(block);
                 BF_Block_Destroy(&block);
@@ -776,7 +780,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         open_files[i].last_operation = operation;
 
         if (open_files[i].info->isSorted)
-            return first_sorted_entry(i);
+            return first_sorted_entry(i, retBlockID);
     }
 
     if (open_files[i].info->isSorted) {
