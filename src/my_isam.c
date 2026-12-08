@@ -8,7 +8,6 @@
 #include "record.h"
 #include "isam.h"
 
-#define RECORDS_INPUT_PATH "inputs/records.txt"
 #define HP_FILE_NAME "records.hp"
 #define ISAM_BASE_NAME "records"
 
@@ -57,13 +56,47 @@ static void extract_key_and_len(const Record *rec, const char *attrName,
     }
 }
 
-static void run_search(int isam_fd, int search_val, int operation, const char *desc) {
+static bool parse_search_value(const char *attrName, const char *val_str,
+                               void *out_val, int *out_len) {
+    if (strcmp(attrName, "id") == 0 || strcmp(attrName, "postcode") == 0) {
+        char *endptr = NULL;
+        long v = strtol(val_str, &endptr, 10);
+        if (val_str[0] == '\0' || (endptr != NULL && *endptr != '\0')) {
+            return false;
+        }
+        int iv = (int)v;
+        memcpy(out_val, &iv, sizeof(int));
+        *out_len = (int)sizeof(int);
+        return true;
+    } else if (strcmp(attrName, "firstname") == 0) {
+        char buf[25] = {0};
+        strncpy(buf, val_str, sizeof(buf) - 1);
+        memcpy(out_val, buf, sizeof(buf));
+        *out_len = (int)sizeof(buf);
+        return true;
+    } else if (strcmp(attrName, "lastname") == 0) {
+        char buf[20] = {0};
+        strncpy(buf, val_str, sizeof(buf) - 1);
+        memcpy(out_val, buf, sizeof(buf));
+        *out_len = (int)sizeof(buf);
+        return true;
+    } else if (strcmp(attrName, "city") == 0) {
+        char buf[20] = {0};
+        strncpy(buf, val_str, sizeof(buf) - 1);
+        memcpy(out_val, buf, sizeof(buf));
+        *out_len = (int)sizeof(buf);
+        return true;
+    }
+    return false;
+}
+
+static void run_search(int isam_fd, void *search_val, int operation, const char *desc) {
     int ret_block = -1;
     ISAM_ErrorCode st;
     int count = 0;
 
     printf("  [%s] -> ", desc);
-    while ((st = ISAM_GetNextEntry(isam_fd, &search_val, operation, &ret_block)) == ISAM_OK) {
+    while ((st = ISAM_GetNextEntry(isam_fd, search_val, operation, &ret_block)) == ISAM_OK) {
         printf("blockID=%d ", ret_block);
         count++;
     }
@@ -75,9 +108,36 @@ static void run_search(int isam_fd, int search_val, int operation, const char *d
     }
 }
 
-int main(void) {
-    const char *attrName = "id";
-    int attrLen = (int)sizeof(int);
+int main(int argc, char *argv[]) {
+    if (argc != 5) {
+        fprintf(stderr, "Usage: %s <records_file> <key> <value> <operation>\n", argv[0]);
+        fprintf(stderr, "  key: id | firstname | lastname | postcode | city\n");
+        fprintf(stderr, "  operation: 1 (EQUAL), 2 (LESS THAN), 3 (GREATER THAN)\n");
+        return EXIT_FAILURE;
+    }
+
+    const char *records_path = argv[1];
+    const char *attrName = argv[2];
+    const char *val_str = argv[3];
+
+    char *endptr = NULL;
+    long op_long = strtol(argv[4], &endptr, 10);
+    if (argv[4][0] == '\0' || (endptr != NULL && *endptr != '\0')) {
+        fprintf(stderr, "Invalid operation: %s\n", argv[4]);
+        return EXIT_FAILURE;
+    }
+    int operation = (int)op_long;
+    if (operation < 1 || operation > 3) {
+        fprintf(stderr, "Operation must be 1, 2, or 3\n");
+        return EXIT_FAILURE;
+    }
+
+    char search_buf[25] = {0};
+    int attrLen = 0;
+    if (!parse_search_value(attrName, val_str, search_buf, &attrLen)) {
+        fprintf(stderr, "Invalid key attribute or value: %s / %s\n", attrName, val_str);
+        return EXIT_FAILURE;
+    }
 
     if (BF_Init(LRU) != BF_OK) {
         fprintf(stderr, "BF_Init failed\n");
@@ -119,10 +179,10 @@ int main(void) {
         return EXIT_FAILURE;
     }
 
-    /* 3. Εισαγωγή εγγραφών από inputs/records.txt */
-    FILE *fp = fopen(RECORDS_INPUT_PATH, "r");
+    /* 3. Εισαγωγή εγγραφών από το αρχείο που δόθηκε ως όρισμα */
+    FILE *fp = fopen(records_path, "r");
     if (fp == NULL) {
-        perror("Failed to open inputs/records.txt");
+        perror("Failed to open records file");
         ISAM_CloseIndexFile(isam_fd);
         HP_CloseFile(hp_fd);
         BF_Close();
@@ -166,10 +226,12 @@ int main(void) {
     fclose(fp);
     printf("Inserted %d records into HP and ISAM.\n\n", inserted);
 
-    /* 4. Δύο αναζητήσεις ΠΡΙΝ το ISAM_SortAscending (αταξινόμητο ευρετήριο) */
+    char desc[160];
+    snprintf(desc, sizeof(desc), "%s value=%s op=%d", attrName, val_str, operation);
+
+    /* 4. Αναζήτηση ΠΡΙΝ το ISAM_SortAscending (αταξινόμητο ευρετήριο) */
     printf("=== BEFORE SORT ===\n");
-    run_search(isam_fd, 151, 1, "id == 151");
-    run_search(isam_fd, 300, 2, "id < 300");
+    run_search(isam_fd, search_buf, operation, desc);
 
     /* 5. Ταξινόμηση ISAM */
     if (ISAM_SortAscending(isam_fd) != ISAM_OK) {
@@ -180,10 +242,9 @@ int main(void) {
         return EXIT_FAILURE;
     }
 
-    /* 6. Οι ίδιες δύο αναζητήσεις ΜΕΤΑ το ISAM_SortAscending (ταξινομημένο ευρετήριο) */
+    /* 6. Η ίδια αναζήτηση ΜΕΤΑ το ISAM_SortAscending (ταξινομημένο ευρετήριο) */
     printf("\n=== AFTER SORT ===\n");
-    run_search(isam_fd, 151, 1, "id == 151");
-    run_search(isam_fd, 300, 2, "id < 300");
+    run_search(isam_fd, search_buf, operation, desc);
 
     /* 7. Καθαρισμός & κλείσιμο */
     ISAM_CloseIndexFile(isam_fd);

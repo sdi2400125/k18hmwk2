@@ -1,29 +1,49 @@
+/* block_isam.c */
 #include <string.h>
-
 #include "block_isam.h"
 
+/* Προεπιλογή 4 bytes (π.χ. int id / postcode), ενημερώνεται από το ISAM με info->attrLength */
+static int g_attr_len = (int)sizeof(int);
+
+void blockISAMSetAttrLen(int attrLen) {
+    if (attrLen > 0 && (size_t)attrLen + sizeof(int) <= (size_t)BF_BLOCK_SIZE) {
+        g_attr_len = attrLen;
+    }
+}
+
 int blockSetISAMentry(BF_Block *block, int slot, ISAM_ENTRY entry) {
-  if (slot < 0 || slot >= ENTRIES_PER_BLOCK)
-    return -1;
+    if (block == NULL || entry.key == NULL)
+        return -1;
 
-  char *data = BF_Block_GetData(block);
+    int max_slots = isam_entries_per_block(g_attr_len);
+    if (slot < 0 || slot >= max_slots)
+        return -1;
 
-  /* Αντιγραφή της εγγραφής στη θέση slot του block */
-  memcpy(data + slot * sizeof(ISAM_ENTRY), &entry, sizeof(ISAM_ENTRY));
+    size_t esz = isam_entry_size(g_attr_len);
+    char *data = (char *)BF_Block_GetData(block);
+    char *dst = data + (size_t)slot * esz;
 
-  /* Τα περιεχόμενα του block άλλαξαν, οπότε πρέπει κάποια στιγμή να γραφτούν
-     στον δίσκο */
-  BF_Block_SetDirty(block);
-  return 0;
+    memcpy(dst, entry.key, (size_t)g_attr_len);
+    memcpy(dst + (size_t)g_attr_len, &entry.blockID, sizeof(int));
+
+    BF_Block_SetDirty(block);
+    return 0;
 }
 
 int blockGetISAMentry(BF_Block *block, int slot, ISAM_ENTRY *entry) {
-  if (slot < 0 || slot >= ENTRIES_PER_BLOCK)
-    return -1;
+    if (block == NULL || entry == NULL || entry->key == NULL)
+        return -1;
 
-  char *data = BF_Block_GetData(block);
+    int max_slots = isam_entries_per_block(g_attr_len);
+    if (slot < 0 || slot >= max_slots)
+        return -1;
 
-  /* Αντιγραφή της εγγραφής από τη θέση slot του block */
-  memcpy(entry, data + slot * sizeof(ISAM_ENTRY), sizeof(ISAM_ENTRY));
-  return 0;
+    size_t esz = isam_entry_size(g_attr_len);
+    const char *data = (const char *)BF_Block_GetData(block);
+    const char *src = data + (size_t)slot * esz;
+
+    memcpy(entry->key, src, (size_t)g_attr_len);
+    memcpy(&entry->blockID, src + (size_t)g_attr_len, sizeof(int));
+
+    return 0;
 }
