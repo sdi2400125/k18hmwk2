@@ -521,7 +521,8 @@ static void merge_cleanup(BF_Block *in[], bool in_pinned[], BF_Block **out, bool
 // Διαβάζει runs μήκους runLen μπλοκ από το src (που ξεκινά στο μπλοκ srcBase) και γράφει
 // runs μήκους MERGE_FANIN * runLen στο dst (που ξεκινά στο μπλοκ dstBase).
 // Οι θέσεις των entries μετριούνται ως ένας ενιαίος πίνακας 0..N-1: το entry e βρίσκεται
-// στο μπλοκ base + e / ENTRIES_PER_BLOCK, στη θέση e % ENTRIES_PER_BLOCK.
+// στο μπλοκ base + e / epb, στη θέση e % epb, όπου epb = entries ανά μπλοκ για το attrLength.
+// Κάθε entry πιάνει isam_entry_size(attrLength) bytes: [κλειδί attrLength bytes][blockID 4 bytes].
 static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
                                  int runLen, int L, int N, const ISAM_INFO *info) {
     BF_Block *in[MERGE_FANIN];                 // ένας buffer εισόδου ανά run
@@ -530,6 +531,10 @@ static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
     bool out_pinned = false;
     int lo[MERGE_FANIN], hi[MERGE_FANIN], cur[MERGE_FANIN];  // όρια και θέση κάθε run
     BF_ErrorCode err;
+
+    int attr_len = info->attrLength;
+    int epb = isam_entries_per_block(attr_len);    // entries ανά μπλοκ
+    size_t esz = isam_entry_size(attr_len);        // bytes ανά entry
 
     for (int j = 0; j < MERGE_FANIN; j++)
         BF_Block_Init(&in[j]);
@@ -548,8 +553,8 @@ static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
             if (b1 > L)
                 b1 = L;
 
-            lo[k] = b0 * ENTRIES_PER_BLOCK;
-            hi[k] = b1 * ENTRIES_PER_BLOCK;
+            lo[k] = b0 * epb;
+            hi[k] = b1 * epb;
             if (hi[k] > N)                         // το τελευταίο μπλοκ μπορεί να είναι μισογεμάτο
                 hi[k] = N;
             cur[k] = lo[k];
@@ -568,7 +573,7 @@ static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
         int outIdx = lo[0];
         int remaining = hi[k - 1] - lo[0];
 
-        err = BF_GetBlock(dstFd, dstBase + outIdx / ENTRIES_PER_BLOCK, out);
+        err = BF_GetBlock(dstFd, dstBase + outIdx / epb, out);
         if (err != BF_OK) {
             BF_PrintError(err);
             merge_cleanup(in, in_pinned, &out, out_pinned);
@@ -579,25 +584,31 @@ static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
         while (remaining > 0) {
             // Διαλέγουμε το μικρότερο από τα "κεφάλια" των runs που δεν έχουν τελειώσει
             int best = -1;
-            ISAM_ENTRY *best_entry = NULL;
+            char *best_ptr = NULL;                 // θέση του μικρότερου entry μέσα στον buffer του
+            ISAM_ENTRY best_entry = {0};
             for (int j = 0; j < k; j++) {
                 if (cur[j] >= hi[j])
                     continue;
-                ISAM_ENTRY *e = entry_at(&in[j], cur[j] % ENTRIES_PER_BLOCK);
-                if (best < 0 || cmp_entries(e, best_entry, info) < 0) {
+                // Το entry διαβάζεται επί τόπου: το key δείχνει μέσα στο pinned μπλοκ
+                char *p = BF_Block_GetData(in[j]) + (size_t)(cur[j] % epb) * esz;
+                ISAM_ENTRY e;
+                e.key = p;
+                memcpy(&e.blockID, p + attr_len, sizeof(int));
+                if (best < 0 || cmp_entries(&e, &best_entry, info) < 0) {
                     best = j;
+                    best_ptr = p;
                     best_entry = e;
                 }
             }
 
-            // Αντιγραφή απευθείας από τον buffer εισόδου στον buffer εξόδου
-            memcpy(entry_at(&out, outIdx % ENTRIES_PER_BLOCK), best_entry, sizeof(ISAM_ENTRY));
+            // Αντιγραφή ολόκληρου του entry (κλειδί + blockID) από τον buffer εισόδου στον buffer εξόδου
+            memcpy(BF_Block_GetData(out) + (size_t)(outIdx % epb) * esz, best_ptr, esz);
             outIdx++;
             remaining--;
             cur[best]++;
 
             // Γέμισε το μπλοκ εξόδου: το γράφουμε και φέρνουμε το επόμενο
-            if (outIdx % ENTRIES_PER_BLOCK == 0 && remaining > 0) {
+            if (outIdx % epb == 0 && remaining > 0) {
                 BF_Block_SetDirty(out);
                 err = BF_UnpinBlock(out);
                 out_pinned = false;
@@ -606,7 +617,7 @@ static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
                     merge_cleanup(in, in_pinned, &out, out_pinned);
                     return ISAM_ERROR;
                 }
-                err = BF_GetBlock(dstFd, dstBase + outIdx / ENTRIES_PER_BLOCK, out);
+                err = BF_GetBlock(dstFd, dstBase + outIdx / epb, out);
                 if (err != BF_OK) {
                     BF_PrintError(err);
                     merge_cleanup(in, in_pinned, &out, out_pinned);
@@ -624,7 +635,7 @@ static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
                     merge_cleanup(in, in_pinned, &out, out_pinned);
                     return ISAM_ERROR;
                 }
-            } else if (cur[best] % ENTRIES_PER_BLOCK == 0) {
+            } else if (cur[best] % epb == 0) {
                 err = BF_UnpinBlock(in[best]);
                 in_pinned[best] = false;
                 if (err != BF_OK) {
@@ -632,7 +643,7 @@ static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
                     merge_cleanup(in, in_pinned, &out, out_pinned);
                     return ISAM_ERROR;
                 }
-                err = BF_GetBlock(srcFd, srcBase + cur[best] / ENTRIES_PER_BLOCK, in[best]);
+                err = BF_GetBlock(srcFd, srcBase + cur[best] / epb, in[best]);
                 if (err != BF_OK) {
                     BF_PrintError(err);
                     merge_cleanup(in, in_pinned, &out, out_pinned);
@@ -823,6 +834,130 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
 }
 
 
+
+static int compare_key_with_search(const ISAM_ENTRY *entry, int i) {
+    if (open_files[i].info->type == ON_ID || open_files[i].info->type == ON_POSTCODE) {
+        int entry_key, search_int;
+        memcpy(&entry_key, entry->key, sizeof(int));
+        memcpy(&search_int, open_files[i].search_id, sizeof(int));
+        return (entry_key > search_int) - (entry_key < search_int);
+    }
+    return strncmp(entry->key, open_files[i].search_id, open_files[i].info->attrLength);
+}
+
+static ISAM_ErrorCode first_sorted_entry(int i, int *retBlockID) {
+    ISAM_INFO *info = open_files[i].info;
+    int last_data_block = info->lastBlockID;
+    if (last_data_block <= 0 || retBlockID == NULL) {
+        return ISAM_EOVAL;
+    }
+
+    int epb = isam_entries_per_block(info->attrLength);
+    blockISAMSetAttrLen(info->attrLength);
+
+    BF_Block *block;
+    BF_Block_Init(&block);
+
+    int start_block = 1;
+
+    // Για operation 1 (==) και 3 (>), εντοπίζουμε το leaf block από το directory
+    if (open_files[i].last_operation != 2) {
+        int dir_entries_seen = 0;
+        int end_index_block = info->firstIndexBlock + info->numIndexBlocks;
+
+        for (int index = info->firstIndexBlock; index < end_index_block && dir_entries_seen < last_data_block; index++) {
+            BF_ErrorCode bf_err = BF_GetBlock(open_files[i].fileDesc, index, block);
+            if (bf_err != BF_OK) {
+                BF_PrintError(bf_err);
+                BF_Block_Destroy(&block);
+                return ISAM_ERROR;
+            }
+
+            for (int entry = 0; entry < epb && dir_entries_seen < last_data_block; entry++) {
+                char dir_key[25] = {0};
+                ISAM_ENTRY dir_entry = { .key = dir_key, .blockID = 0 };
+                if (blockGetISAMentry(block, entry, &dir_entry) != 0) {
+                    BF_UnpinBlock(block);
+                    BF_Block_Destroy(&block);
+                    return ISAM_ERROR;
+                }
+                dir_entries_seen++;
+
+                int cmp = compare_key_with_search(&dir_entry, i);
+                if (cmp <= 0) {
+                    start_block = dir_entry.blockID;
+                } else {
+                    break;
+                }
+            }
+
+            bf_err = BF_UnpinBlock(block);
+            if (bf_err != BF_OK) {
+                BF_PrintError(bf_err);
+                BF_Block_Destroy(&block);
+                return ISAM_ERROR;
+            }
+        }
+    }
+
+    for (int b = start_block; b <= last_data_block; b++) {
+        BF_ErrorCode bf_err = BF_GetBlock(open_files[i].fileDesc, b, block);
+        if (bf_err != BF_OK) {
+            BF_PrintError(bf_err);
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+
+        int num_entries = (b == last_data_block) ? info->numeric_id : epb;
+        for (int pos = 0; pos < num_entries; pos++) {
+            char data_key[25] = {0};
+            ISAM_ENTRY data_entry = { .key = data_key, .blockID = 0 };
+            if (blockGetISAMentry(block, pos, &data_entry) != 0) {
+                BF_UnpinBlock(block);
+                BF_Block_Destroy(&block);
+                return ISAM_ERROR;
+            }
+
+            int cmp = compare_key_with_search(&data_entry, i);
+            bool match = (open_files[i].last_operation == 1 && cmp == 0) ||
+                         (open_files[i].last_operation == 2 && cmp < 0) ||
+                         (open_files[i].last_operation == 3 && cmp > 0);
+
+            if (match) {
+                *retBlockID = data_entry.blockID;
+
+                // Ετοιμάζουμε τον iterator για το αμέσως επόμενο entry
+                if (pos + 1 < num_entries) {
+                    open_files[i].current_block = b;
+                    open_files[i].current_position = pos + 1;
+                } else {
+                    open_files[i].current_block = b + 1;
+                    open_files[i].current_position = 0;
+                }
+
+                BF_UnpinBlock(block);
+                BF_Block_Destroy(&block);
+                return ISAM_OK;
+            }
+
+            if (open_files[i].last_operation == 1 && cmp > 0) {
+                BF_UnpinBlock(block);
+                BF_Block_Destroy(&block);
+                return ISAM_EOVAL;
+            }
+        }
+
+        bf_err = BF_UnpinBlock(block);
+        if (bf_err != BF_OK) {
+            BF_PrintError(bf_err);
+            BF_Block_Destroy(&block);
+            return ISAM_ERROR;
+        }
+    }
+
+    BF_Block_Destroy(&block);
+    return ISAM_EOVAL;
+}
 
 static ISAM_ErrorCode sorted_next_entry(int i, int *retBlockID) {
     int epb = isam_entries_per_block(open_files[i].info->attrLength);
