@@ -32,7 +32,7 @@ TARGETS       := $(MYHEAP_TARGET) $(BF_TARGET) $(ISAM_TARGET)
 COMMON_OBJS := $(OBJ_DIR)/record.o $(OBJ_DIR)/block_records.o $(OBJ_DIR)/block_isam.o
 MYHEAP_OBJS := $(COMMON_OBJS) $(OBJ_DIR)/hp_file.o $(OBJ_DIR)/myheap.o
 BF_OBJS     := $(COMMON_OBJS) $(OBJ_DIR)/bf_main.o
-ISAM_OBJS   := $(COMMON_OBJS) $(OBJ_DIR)/isam.o $(OBJ_DIR)/my_isam.o
+ISAM_OBJS   := $(COMMON_OBJS) $(OBJ_DIR)/hp_file.o $(OBJ_DIR)/isam.o $(OBJ_DIR)/my_isam.o
 
 # Κάθε object ξαναμεταγλωττίζεται όταν αλλάξει οποιοδήποτε header
 HEADERS := $(wildcard $(INC_DIR)/*.h)

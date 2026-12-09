@@ -180,7 +180,7 @@ HP_ErrorCode HP_CloseFile(int fileDesc) {
     return HP_OK;
 }
 
-HP_ErrorCode HP_InsertEntry(int fileDesc, Record record) {
+HP_ErrorCode HP_InsertEntry(int fileDesc, Record record, int *BlockID) {
   /* TODO: βρείτε ή δεσμεύστε το κατάλληλο μπλοκ και αντιγράψτε εκεί την
      εγγραφή με την blockSetRecord. Μην ξεχάσετε να ενημερώσετε τα
      μεταδεδομένα του αρχείου. */
@@ -243,6 +243,7 @@ HP_ErrorCode HP_InsertEntry(int fileDesc, Record record) {
     block,
     info->top_slot, 
     record);
+  *BlockID = open_files->info->numeric_id;
   if (result != 0) {
     err = BF_UnpinBlock(block);
     if(err != BF_OK) {

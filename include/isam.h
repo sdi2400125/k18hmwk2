@@ -43,11 +43,6 @@ typedef struct {
     bool isSorted;
 } ISAM_INFO;
 
-typedef struct {
-    char key[25];
-    int blockID;
-} ISAM_ENTRY;
-
 // δημιουργία και κατάλληλη
 // αρχικοποίηση ενός άδειου αρχείου δεικτοδότησης με όνομα fileName-attrName.isam.
 // Το όνομα του αρχείου-ευρετηρίου δημιουργείται από την σύνθεση του ονόματος του

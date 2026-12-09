@@ -31,6 +31,7 @@ typedef struct HP_info {
     int top_slot;
 } HP_info;
 
+HP_ErrorCode HP_GetBlockID(int *fileDesc, Record record, int *key);
 
 /* Δημιουργεί και αρχικοποιεί ένα άδειο αρχείο σωρού με όνομα fileName. Αν το
    αρχείο υπάρχει ήδη, επιστρέφεται κωδικός λάθους. */
@@ -53,7 +54,8 @@ HP_ErrorCode HP_CloseFile(
    τελευταία εγγραφή. */
 HP_ErrorCode HP_InsertEntry(
     int fileDesc,               /* αναγνωριστικός αριθμός ανοίγματος */
-    Record record               /* η εγγραφή προς εισαγωγή */);
+    Record record,               /* η εγγραφή προς εισαγωγή */
+    int *BlockID);
 
 /* Εκτυπώνει όλες τις εγγραφές που στο πεδίο fieldName έχουν τιμή value. Το
    fieldName είναι ένα από τα πεδία που εμφανίζονται στο record.h. Αν το value
