@@ -449,8 +449,304 @@ static ISAM_ErrorCode sort_runs(int fd, int L, int total_entries, const ISAM_INF
 
 }
 
+// ---------------------------------------------------------------------------
+// EXTERNAL MERGE
+// Μετά τη sort_runs υπάρχουν runs των B μπλοκ, ταξινομημένα το καθένα μόνο του.
+// Κάθε πέρασμα συγχωνεύει (B-1) runs σε ένα, με (B-1) buffers εισόδου και
+// 1 buffer εξόδου, δηλαδή το πολύ B pinned μπλοκ. Τα περάσματα γράφουν εναλλάξ
+// στο .isam (μπλοκ 1..L) και σε ένα προσωρινό αρχείο .tmp (μπλοκ 0..L-1).
+// ---------------------------------------------------------------------------
 
+#define MERGE_FANIN (ISAM_BUFFERS_FOR_SORTING - 1)   // πόσα runs συγχωνεύονται ταυτόχρονα
 
+#if ISAM_BUFFERS_FOR_SORTING < 3
+#error "Το ISAM_BUFFERS_FOR_SORTING πρέπει να είναι τουλάχιστον 3 (2 είσοδοι + 1 έξοδος)"
+#endif
+
+// HELPER 7: Καθαρισμός της merge_pass: unpin όσων μπλοκ είναι ακόμα pinned και destroy όλων των δομών
+static void merge_cleanup(BF_Block *in[], bool in_pinned[], BF_Block **out, bool out_pinned) {
+    BF_ErrorCode err;
+    for (int j = 0; j < MERGE_FANIN; j++) {
+        if (in_pinned[j]) {
+            err = BF_UnpinBlock(in[j]);
+            if (err != BF_OK) {
+                BF_PrintError(err);
+            }
+        }
+        BF_Block_Destroy(&in[j]);
+    }
+    if (out_pinned) {
+        err = BF_UnpinBlock(*out);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+        }
+    }
+    BF_Block_Destroy(out);
+}
+
+// HELPER 8: Ένα πέρασμα συγχώνευσης.
+// Διαβάζει runs μήκους runLen μπλοκ από το src (που ξεκινά στο μπλοκ srcBase) και γράφει
+// runs μήκους MERGE_FANIN * runLen στο dst (που ξεκινά στο μπλοκ dstBase).
+// Οι θέσεις των entries μετριούνται ως ένας ενιαίος πίνακας 0..N-1: το entry e βρίσκεται
+// στο μπλοκ base + e / ENTRIES_PER_BLOCK, στη θέση e % ENTRIES_PER_BLOCK.
+static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
+                                 int runLen, int L, int N, const ISAM_INFO *info) {
+    BF_Block *in[MERGE_FANIN];                 // ένας buffer εισόδου ανά run
+    BF_Block *out;                             // ο buffer εξόδου
+    bool in_pinned[MERGE_FANIN] = {false};
+    bool out_pinned = false;
+    int lo[MERGE_FANIN], hi[MERGE_FANIN], cur[MERGE_FANIN];  // όρια και θέση κάθε run
+    BF_ErrorCode err;
+
+    for (int j = 0; j < MERGE_FANIN; j++)
+        BF_Block_Init(&in[j]);
+    BF_Block_Init(&out);
+
+    // Κάθε ομάδα αποτελείται από το πολύ MERGE_FANIN διαδοχικά runs
+    for (int gstart = 0; gstart < L; gstart += MERGE_FANIN * runLen) {
+
+        // Βρίσκουμε τα runs της ομάδας και φέρνουμε το πρώτο μπλοκ του καθενός
+        int k = 0;
+        while (k < MERGE_FANIN) {
+            int b0 = gstart + k * runLen;          // πρώτο μπλοκ του run (μετρώντας από 0)
+            if (b0 >= L)
+                break;
+            int b1 = b0 + runLen;                  // ένα μετά το τελευταίο μπλοκ του run
+            if (b1 > L)
+                b1 = L;
+
+            lo[k] = b0 * ENTRIES_PER_BLOCK;
+            hi[k] = b1 * ENTRIES_PER_BLOCK;
+            if (hi[k] > N)                         // το τελευταίο μπλοκ μπορεί να είναι μισογεμάτο
+                hi[k] = N;
+            cur[k] = lo[k];
+
+            err = BF_GetBlock(srcFd, srcBase + b0, in[k]);
+            if (err != BF_OK) {
+                BF_PrintError(err);
+                merge_cleanup(in, in_pinned, &out, out_pinned);
+                return ISAM_ERROR;
+            }
+            in_pinned[k] = true;
+            k++;
+        }
+
+        // Η έξοδος της ομάδας καταλαμβάνει ακριβώς τις θέσεις lo[0] .. hi[k-1]-1
+        int outIdx = lo[0];
+        int remaining = hi[k - 1] - lo[0];
+
+        err = BF_GetBlock(dstFd, dstBase + outIdx / ENTRIES_PER_BLOCK, out);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            merge_cleanup(in, in_pinned, &out, out_pinned);
+            return ISAM_ERROR;
+        }
+        out_pinned = true;
+
+        while (remaining > 0) {
+            // Διαλέγουμε το μικρότερο από τα "κεφάλια" των runs που δεν έχουν τελειώσει
+            int best = -1;
+            ISAM_ENTRY *best_entry = NULL;
+            for (int j = 0; j < k; j++) {
+                if (cur[j] >= hi[j])
+                    continue;
+                ISAM_ENTRY *e = entry_at(&in[j], cur[j] % ENTRIES_PER_BLOCK);
+                if (best < 0 || cmp_entries(e, best_entry, info) < 0) {
+                    best = j;
+                    best_entry = e;
+                }
+            }
+
+            // Αντιγραφή απευθείας από τον buffer εισόδου στον buffer εξόδου
+            memcpy(entry_at(&out, outIdx % ENTRIES_PER_BLOCK), best_entry, sizeof(ISAM_ENTRY));
+            outIdx++;
+            remaining--;
+            cur[best]++;
+
+            // Γέμισε το μπλοκ εξόδου: το γράφουμε και φέρνουμε το επόμενο
+            if (outIdx % ENTRIES_PER_BLOCK == 0 && remaining > 0) {
+                BF_Block_SetDirty(out);
+                err = BF_UnpinBlock(out);
+                out_pinned = false;
+                if (err != BF_OK) {
+                    BF_PrintError(err);
+                    merge_cleanup(in, in_pinned, &out, out_pinned);
+                    return ISAM_ERROR;
+                }
+                err = BF_GetBlock(dstFd, dstBase + outIdx / ENTRIES_PER_BLOCK, out);
+                if (err != BF_OK) {
+                    BF_PrintError(err);
+                    merge_cleanup(in, in_pinned, &out, out_pinned);
+                    return ISAM_ERROR;
+                }
+                out_pinned = true;
+            }
+
+            // Πρώτα ελέγχουμε αν τελείωσε το run και μετά αν τελείωσε το μπλοκ του
+            if (cur[best] >= hi[best]) {
+                err = BF_UnpinBlock(in[best]);
+                in_pinned[best] = false;
+                if (err != BF_OK) {
+                    BF_PrintError(err);
+                    merge_cleanup(in, in_pinned, &out, out_pinned);
+                    return ISAM_ERROR;
+                }
+            } else if (cur[best] % ENTRIES_PER_BLOCK == 0) {
+                err = BF_UnpinBlock(in[best]);
+                in_pinned[best] = false;
+                if (err != BF_OK) {
+                    BF_PrintError(err);
+                    merge_cleanup(in, in_pinned, &out, out_pinned);
+                    return ISAM_ERROR;
+                }
+                err = BF_GetBlock(srcFd, srcBase + cur[best] / ENTRIES_PER_BLOCK, in[best]);
+                if (err != BF_OK) {
+                    BF_PrintError(err);
+                    merge_cleanup(in, in_pinned, &out, out_pinned);
+                    return ISAM_ERROR;
+                }
+                in_pinned[best] = true;
+            }
+        }
+
+        // Το τελευταίο μπλοκ εξόδου της ομάδας
+        BF_Block_SetDirty(out);
+        err = BF_UnpinBlock(out);
+        out_pinned = false;
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            merge_cleanup(in, in_pinned, &out, out_pinned);
+            return ISAM_ERROR;
+        }
+    }
+
+    merge_cleanup(in, in_pinned, &out, out_pinned);  // όλα είναι ήδη unpinned, κάνει μόνο destroy
+    return ISAM_OK;
+}
+
+// HELPER 9: Αντιγράφει τα μπλοκ 0..L-1 του .tmp στα μπλοκ 1..L του .isam
+static ISAM_ErrorCode copy_back(int tmpFd, int fd, int L) {
+    BF_Block *src, *dst;
+    BF_Block_Init(&src);
+    BF_Block_Init(&dst);
+    BF_ErrorCode err;
+
+    for (int j = 0; j < L; j++) {
+        err = BF_GetBlock(tmpFd, j, src);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            BF_Block_Destroy(&src);
+            BF_Block_Destroy(&dst);
+            return ISAM_ERROR;
+        }
+        err = BF_GetBlock(fd, j + 1, dst);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            BF_UnpinBlock(src);
+            BF_Block_Destroy(&src);
+            BF_Block_Destroy(&dst);
+            return ISAM_ERROR;
+        }
+
+        memcpy(BF_Block_GetData(dst), BF_Block_GetData(src), BF_BLOCK_SIZE);
+        BF_Block_SetDirty(dst);
+
+        BF_ErrorCode err_src = BF_UnpinBlock(src);
+        BF_ErrorCode err_dst = BF_UnpinBlock(dst);
+        if (err_src != BF_OK || err_dst != BF_OK) {
+            BF_PrintError(err_src != BF_OK ? err_src : err_dst);
+            BF_Block_Destroy(&src);
+            BF_Block_Destroy(&dst);
+            return ISAM_ERROR;
+        }
+    }
+
+    BF_Block_Destroy(&src);
+    BF_Block_Destroy(&dst);
+    return ISAM_OK;
+}
+
+// HELPER 10: Κλείνει και σβήνει το προσωρινό αρχείο
+static void tmp_cleanup(int tmpFd, const char *tmpName) {
+    BF_ErrorCode err = BF_CloseFile(tmpFd);
+    if (err != BF_OK) {
+        BF_PrintError(err);
+    }
+    remove(tmpName);
+}
+
+// HELPER 11: Όλη η εξωτερική συγχώνευση: δημιουργία .tmp, περάσματα ping-pong,
+// αντιγραφή πίσω στο .isam αν χρειαστεί, διαγραφή του .tmp
+static ISAM_ErrorCode external_merge(int fd, int L, int N, const ISAM_INFO *info) {
+    char tmpName[sizeof(info->filename) + 8];
+    snprintf(tmpName, sizeof(tmpName), "%s.tmp", info->filename);
+    remove(tmpName);                             // μήπως έμεινε από προηγούμενη εκτέλεση
+
+    BF_ErrorCode err = BF_CreateFile(tmpName);
+    if (err != BF_OK) {
+        BF_PrintError(err);
+        return ISAM_ERROR;
+    }
+    int tmpFd;
+    err = BF_OpenFile(tmpName, &tmpFd);
+    if (err != BF_OK) {
+        BF_PrintError(err);
+        remove(tmpName);
+        return ISAM_ERROR;
+    }
+
+    // Δεσμεύουμε από την αρχή L μπλοκ, ώστε τα περάσματα να κάνουν μόνο BF_GetBlock
+    BF_Block *block;
+    BF_Block_Init(&block);
+    for (int j = 0; j < L; j++) {
+        err = BF_AllocateBlock(tmpFd, block);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            BF_Block_Destroy(&block);
+            tmp_cleanup(tmpFd, tmpName);
+            return ISAM_ERROR;
+        }
+        err = BF_UnpinBlock(block);
+        if (err != BF_OK) {
+            BF_PrintError(err);
+            BF_Block_Destroy(&block);
+            tmp_cleanup(tmpFd, tmpName);
+            return ISAM_ERROR;
+        }
+    }
+    BF_Block_Destroy(&block);
+
+    // Ping-pong: το πρώτο πέρασμα διαβάζει από το .isam και γράφει στο .tmp
+    int srcFd = fd,    srcBase = 1;
+    int dstFd = tmpFd, dstBase = 0;
+    int runLen = ISAM_BUFFERS_FOR_SORTING;       // μήκος των runs που άφησε η sort_runs
+
+    while (runLen < L) {
+        if (merge_pass(srcFd, srcBase, dstFd, dstBase, runLen, L, N, info) != ISAM_OK) {
+            tmp_cleanup(tmpFd, tmpName);
+            return ISAM_ERROR;
+        }
+
+        int t = srcFd;   srcFd = dstFd;     dstFd = t;
+        t = srcBase;     srcBase = dstBase; dstBase = t;
+
+        if (runLen > L / MERGE_FANIN)            // αποφεύγουμε υπερχείλιση του int
+            runLen = L;
+        else
+            runLen *= MERGE_FANIN;
+    }
+
+    // Αν το τελικό αποτέλεσμα είναι στο .tmp, το μεταφέρουμε στα μπλοκ 1..L του .isam
+    if (srcFd != fd) {
+        if (copy_back(tmpFd, fd, L) != ISAM_OK) {
+            tmp_cleanup(tmpFd, tmpName);
+            return ISAM_ERROR;
+        }
+    }
+
+    tmp_cleanup(tmpFd, tmpName);
+    return ISAM_OK;
+}
 
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
     int i = first_slot(IndexFileDesc);
@@ -477,10 +773,11 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
     if (sort_runs(IndexFileDesc, LastbockID, total_entries, info) != ISAM_OK)
     return ISAM_ERROR;
 
+    // Πολλά runs: τα συγχωνεύουμε σε ένα (αν L <= B, η sort_runs έφτιαξε ήδη ένα run)
     if (LastbockID > ISAM_BUFFERS_FOR_SORTING) {
-    // external_merge
-    return ISAM_ERROR;
-}
+        if (external_merge(IndexFileDesc, LastbockID, total_entries, info) != ISAM_OK)
+            return ISAM_ERROR;
+    }
 
     if (build_directory(IndexFileDesc, LastbockID, info) != ISAM_OK)
         return ISAM_ERROR;
@@ -489,8 +786,6 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
     BF_Block_SetDirty(open_files[i].metadata_block);
     return ISAM_OK;
 }
-
-
 
 static ISAM_ErrorCode sorted_next_entry(int i, int *retBlockID) {
     return ISAM_ERROR;
@@ -572,7 +867,6 @@ static ISAM_ErrorCode serial_next_entry(int i, int *retBlockID) {
 
     return ISAM_EOVAL;
 }
-
 
 ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID) {
     int i;
