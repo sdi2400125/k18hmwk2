@@ -20,7 +20,7 @@ DB_DIR  := DBs
 CC      := gcc
 CFLAGS  := -Wall -O2 -I$(INC_DIR)
 LDFLAGS := -L$(LIB_DIR) -Wl,-rpath,$(LIB_DIR)
-LDLIBS  := -lbf
+LDLIBS  := -lbf -lm
 
 # Εκτελέσιμα
 MYHEAP_TARGET := $(BIN_DIR)/myheap

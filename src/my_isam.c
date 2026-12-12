@@ -101,48 +101,6 @@ static void close_all_quiet(int isam_fd, int hp_fd) {
     BF_Close();
 }
 
-static bool record_matches(const Record *rec, const char *attrName,
-                           const void *search_val, int operation) {
-    int cmp = 0;
-
-    if (strcmp(attrName, "id") == 0) {
-        int target = 0;
-        memcpy(&target, search_val, sizeof(int));
-        cmp = (rec->id > target) - (rec->id < target);
-    } else if (strcmp(attrName, "postcode") == 0) {
-        int target = 0;
-        memcpy(&target, search_val, sizeof(int));
-        cmp = (rec->postcode > target) - (rec->postcode < target);
-    } else if (strcmp(attrName, "firstname") == 0) {
-        cmp = strncmp(rec->firstname, (const char *)search_val, sizeof(rec->firstname));
-    } else if (strcmp(attrName, "lastname") == 0) {
-        cmp = strncmp(rec->lastname, (const char *)search_val, sizeof(rec->lastname));
-    } else if (strcmp(attrName, "city") == 0) {
-        cmp = strncmp(rec->city, (const char *)search_val, sizeof(rec->city));
-    } else {
-        return false;
-    }
-
-    return (operation == 1 && cmp == 0) ||
-           (operation == 2 && cmp < 0) ||
-           (operation == 3 && cmp > 0);
-}
-
-static void print_records_for_block(int hp_fd, int target_block_id,
-                                    const char *attrName, const void *search_val,
-                                    int operation) {
-    Record rec;
-    int pos = 0;
-
-    while (HP_GetEntry(hp_fd, target_block_id, pos, &rec) == HP_OK) {
-        if (record_matches(&rec, attrName, search_val, operation)) {
-            printf("      -> Record [block=%d, pos=%d]: id=%d, firstname=%s, lastname=%s, postcode=%d, city=%s\n",
-                   target_block_id, pos, rec.id, rec.firstname, rec.lastname, rec.postcode, rec.city);
-        }
-        pos++;
-    }
-}
-
 static void run_search(int isam_fd, int hp_fd, const char *attrName, void *search_val, int operation, const char *desc) {
     int ret_block = -1;
     ISAM_ErrorCode st;
@@ -151,7 +109,6 @@ static void run_search(int isam_fd, int hp_fd, const char *attrName, void *searc
     printf("  [%s] -> ", desc);
     while ((st = ISAM_GetNextEntry(isam_fd, search_val, operation, &ret_block)) == ISAM_OK) {
         printf("blockID=%d ", ret_block);
-        print_records_for_block(hp_fd, ret_block, attrName, search_val, operation);
         count++;
     }
     if (st == ISAM_EOVAL) {

@@ -8,8 +8,26 @@
 #include "record.h"
 #include "isam.h"
 #include "block_isam.h"
+#include <math.h>
+
+long long estimate_external_sort_ios(int N, int B) {
+    int fanin = B - 1;
+    /* Ακέραιος υπολογισμός της οροφής ceil(N / (B - 1)) */
+    int initial_runs = (N + fanin - 1) / fanin;
+
+    int merge_passes = 0;
+    if (initial_runs > 1) {
+        merge_passes = (int)ceil(log((double)initial_runs) / log((double)fanin));
+    }
+
+    int total_passes = 1 + merge_passes;
+    return 2LL * N * total_passes;
+}
+
 
 ISAM_ErrorCode res = ISAM_OK;
+int total_runs = 0;
+int total_merges = 0;
 
 typedef struct {
     bool is_open;
@@ -287,6 +305,7 @@ static ISAM_ErrorCode sort_runs(int fd, int L, const ISAM_INFO *info) {
             BF_Block_SetDirty(bufs[j]);
             BF_UnpinBlock(bufs[j]);
         }
+        total_runs++;
     }
 
     for (int j = 0; j < ISAM_BUFFERS_FOR_SORTING; j++) BF_Block_Destroy(&bufs[j]);
@@ -407,6 +426,8 @@ static ISAM_ErrorCode merge_pass(int srcFd, int srcBase, int dstFd, int dstBase,
         BF_Block_SetDirty(out);
         BF_UnpinBlock(out);
         out_pinned = false;
+        total_runs++;
+        total_merges++;
     }
 
     merge_cleanup(in, in_pinned, &out, out_pinned);
@@ -559,6 +580,8 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc) {
 
     info->isSorted = true;
     BF_Block_SetDirty(open_files[slot].metadata_block);
+    long long estimated_IOs = estimate_external_sort_ios(open_files[slot].info->lastBlockID, ISAM_BUFFERS_FOR_SORTING);
+    printf("Total runs: %d, Total merges: %d, Estimated_IOs: %lld\n", total_runs, total_merges, estimated_IOs);
     return (res = ISAM_OK);
 }
 

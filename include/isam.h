@@ -120,7 +120,7 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
 // επιστρέφει ISAM_OK.
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc);
 
-#define ISAM_BUFFERS_FOR_SORTING 50
+#define ISAM_BUFFERS_FOR_SORTING 3
 
 // ISAM_GetNextEntry χρησιμοποιείται για να επιστρέψει το επόμενο
 // αριθμό μπλοκ στο αρχείο δεδομένων που προσδιορίζεται από κλειδί value σε
