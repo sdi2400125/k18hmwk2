@@ -269,7 +269,7 @@ int main(int argc, char *argv[]) {
     printf("OK: ISAM_CloseIndexFile succeeded\n");
     isam_fd = -1;
 
-    ISAM_Close();
+    ISAM_DestroyIndex(isam_filename);
     printf("OK: ISAM_Close completed\n");
 
     if (HP_CloseFile(hp_fd) != HP_OK) {
