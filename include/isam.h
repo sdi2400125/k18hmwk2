@@ -120,7 +120,24 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
 // επιστρέφει ISAM_OK.
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc);
 
-#define ISAM_BUFFERS_FOR_SORTING 3
+#define ISAM_BUFFERS_FOR_SORTING 50
+
+// Στατιστικά της τελευταίας κλήσης της ISAM_SortAscending (επέκταση του API).
+// Με L μπλοκ φύλλων και B = ISAM_BUFFERS_FOR_SORTING:
+//   initial_runs  : runs του περάσματος 0, το καθένα έως B μπλοκ, δηλαδή ceil(L / B)
+//   merge_passes  : περάσματα (B-1)-way συγχώνευσης μέχρι να μείνει ένα run
+//   merges        : πόσες φορές συγχωνεύτηκαν 2 ή περισσότερα runs σε ένα
+//   estimated_ios : εκτίμηση του βιβλίου 2 * L * (1 + merge_passes), αφού κάθε
+//                   πέρασμα διαβάζει και γράφει όλα τα L μπλοκ
+// Αν το ευρετήριο ήταν ήδη ταξινομημένο, όλα τα πεδία είναι 0.
+typedef struct {
+    int initial_runs;
+    int merge_passes;
+    int merges;
+    long long estimated_ios;
+} ISAM_SortStats;
+
+void ISAM_GetSortStats(ISAM_SortStats *stats);
 
 // ISAM_GetNextEntry χρησιμοποιείται για να επιστρέψει το επόμενο
 // αριθμό μπλοκ στο αρχείο δεδομένων που προσδιορίζεται από κλειδί value σε

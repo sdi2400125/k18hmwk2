@@ -18,7 +18,7 @@
     }                         \
   }
 
-void cleanup(BF_Block **block, int filedesc, int type) {
+static void cleanup(BF_Block **block, int filedesc, int type) {
   BF_ErrorCode err;
   if(type == 3) {
   err = BF_UnpinBlock(*block);
@@ -243,7 +243,7 @@ HP_ErrorCode HP_InsertEntry(int fileDesc, Record record, int *BlockID) {
     block,
     info->top_slot, 
     record);
-  *BlockID = open_files->info->numeric_id;
+  *BlockID = info->numeric_id;   /* το μπλοκ όπου γράφτηκε η εγγραφή */
   if (result != 0) {
     err = BF_UnpinBlock(block);
     if(err != BF_OK) {
@@ -391,6 +391,50 @@ HP_ErrorCode HP_GetEntry(int fileDesc, int blockid, int position,
   }
   BF_Block_Destroy(&block);
   return HP_OK;
+}
+
+HP_ErrorCode HP_GetBlockRecords(int fileDesc, int blockid, Record *records, int *count) {
+  int slot;
+  for (slot = 0; slot < BF_MAX_OPEN_FILES; slot++) {
+    if (open_files[slot].is_open && open_files[slot].fileDesc == fileDesc) {
+      break;
+    }
+  }
+  if (slot == BF_MAX_OPEN_FILES || records == NULL || count == NULL || blockid < 1) {
+    return HP_ERROR;
+  }
+  HP_info *info = open_files[slot].info;
+  if (blockid > info->numeric_id) {
+    return HP_EOF;   /* δεν υπάρχει τέτοιο μπλοκ εγγραφών */
+  }
+
+  /* Το τελευταίο μπλοκ έχει top_slot εγγραφές, τα υπόλοιπα είναι γεμάτα */
+  int n = (blockid == info->numeric_id) ? info->top_slot : info->max_num_of_records;
+
+  BF_Block *block;
+  BF_Block_Init(&block);
+  BF_ErrorCode err = BF_GetBlock(fileDesc, blockid, block);
+  if (err != BF_OK) {
+    BF_PrintError(err);
+    BF_Block_Destroy(&block);
+    return HP_ERROR;
+  }
+  HP_ErrorCode result = HP_OK;
+  for (int j = 0; j < n; j++) {
+    if (blockGetRecord(block, j, &records[j]) != 0) {
+      result = HP_ERROR;
+      break;
+    }
+  }
+  *count = (result == HP_OK) ? n : 0;
+
+  err = BF_UnpinBlock(block);
+  if (err != BF_OK) {
+    BF_PrintError(err);
+    result = HP_ERROR;
+  }
+  BF_Block_Destroy(&block);
+  return result;
 }
 
 HP_ErrorCode HP_GetNextRecordWithID(int fileDesc, Record *record, void *value) {

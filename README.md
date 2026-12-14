@@ -1,75 +1,127 @@
-# ISAM Index Layer (`isam.h`) & Driver (`my_isam.c`)
+# K18: Υλοποίηση Συστημάτων Βάσεων Δεδομένων
 
-## Επισκόπηση Interface (`isam.h`)
+**Χειμερινό Εξάμηνο 2026 — Άσκηση 2: Προσπέλαση Εγγραφών με Χρήση ISAM-Δεικτοδότηση**
 
-### Τύποι, Σταθερές και Δομές
-* `ISAM_ErrorCode`: `ISAM_OK`, `ISAM_ERROR`, `ISAM_EOVAL`, `ISAM_EOF`
-* `TYPE_OF_INDEX`: `ON_ID`, `ON_FNAME`, `ON_LNAME`, `ON_POSTCODE`, `ON_CITY`
-* `ISAM_MAGIC`: `0x15A3F11E`
-* `ISAM_BUFFERS_FOR_SORTING`: `50`
-* `ISAM_INFO`: `type`, `magic`, `filename`, `attrLength`, `lastBlockID`, `numeric_id`, `firstIndexBlock`, `numIndexBlocks`, `isSorted`
-* `ISAM_ENTRY`: `char *key`, `blockID`
+Η άσκηση ζητά την υλοποίηση ενός ευρετηρίου ISAM δύο επιπέδων (συναρτήσεις με
+πρόθεμα `ISAM_`) πάνω σε εγγραφές που αποθηκεύονται σε αρχείο σωρού με τις
+συναρτήσεις `HP_` της Άσκησης 1. Η υλοποίηση γίνεται **υποχρεωτικά** πάνω από το
+επίπεδο διαχείρισης μπλοκ (`BF`), το οποίο δίνεται έτοιμο ως βιβλιοθήκη.
 
-## Δομές Δεδομένων & Κατάσταση Ανοιχτών Αρχείων
+## Τι δίνεται
 
-### `ISAM_INFO`
-Μεταδεδομένα του αρχείου ευρετηρίου ISAM:
-* `type`: Τύπος πεδίου κλειδιού (`TYPE_OF_INDEX`).
-* `magic`: Μαγικός αριθμός εγκυρότητας αρχείου (`ISAM_MAGIC`).
-* `filename`: Όνομα αρχείου ευρετηρίου.
-* `attrLength`: Μήκος κλειδιού σε bytes.
-* `lastBlockID`: Τελευταίο block δεδομένων του ευρετηρίου.
-* `numeric_id`: Μετρητής/θέση καταχωρήσεων στο τελευταίο block.
-* `firstIndexBlock`: Πρώτο block του επιπέδου καταλόγου (`directory`).
-* `numIndexBlocks`: Πλήθος blocks του επιπέδου καταλόγου (`directory`).
-* `isSorted`: Ένδειξη αν οι καταχωρήσεις έχουν ταξινομηθεί (`true`/`false`).
+- `lib/libbf.so` και `include/bf.h` — το επίπεδο διαχείρισης μπλοκ
+- `include/record.h` και `src/record.c` — η δομή `Record` και η `printRecord`
+- `include/block_records.h` και `src/block_records.c` — η αντιγραφή εγγραφών
+  σε/από ένα μπλοκ
+- `include/hp_file.h` και `src/hp_file.c` — το αρχείο σωρού της Άσκησης 1
+- `include/isam.h` — τα πρωτότυπα των συναρτήσεων `ISAM_`
 
-### `ISAM_ENTRY`
-Καταχώρηση του ευρετηρίου ISAM:
-* `char *key`: Τιμή κλειδιού εγγραφής.
-* `blockID`: Αναγνωριστικό block στο αρχείο δεδομένων όπου βρίσκεται η εγγραφή.
+## Τι υλοποιήσαμε
 
-### `OpenFile` & `open_files[BF_MAX_OPEN_FILES]`
-Πίνακας καταστάσεων (`open_files`) μεγέθους `BF_MAX_OPEN_FILES` για τα ανοιχτά αρχεία ευρετηρίου, όπου κάθε στοιχείο `OpenFile` περιέχει:
-* `is_open`: Αν η θέση του πίνακα αντιστοιχεί σε ανοιχτό αρχείο.
-* `fileDesc`: Περιγραφέας ανοιχτού αρχείου από το επίπεδο `BF`.
-* `info`: Δείκτης στα μεταδεδομένα `ISAM_INFO`.
-* `metadata_block`: Δείκτης στο `BF_Block` των μεταδεδομένων.
-* `current_block` & `current_position`: Τρέχουσα θέση block και καταχώρησης του iterator κατά τη σάρωση.
-* `search_id[25]`: Τρέχουσα τιμή αναζήτησης του iterator.
-* `iterator_active`: Αν υπάρχει ενεργή σάρωση σε εξέλιξη.
-* `last_operation`: Τελευταίος τελεστής σύγκρισης (`1`: `==`, `2`: `<`, `3`: `>`).
+- `include/isam.h` — τη δομή `ISAM_INFO`, τη σταθερά `ISAM_BUFFERS_FOR_SORTING`
+  και τη δομή στατιστικών της ταξινόμησης `ISAM_SortStats`
+- `src/isam.c` — τις συναρτήσεις `ISAM_`, με εξωτερική ταξινόμηση και directory
+- `include/block_isam.h` και `src/block_isam.c` — την εγγραφή και ανάγνωση των
+  ζευγών `[κλειδί, blockID]` μέσα σε ένα μπλοκ
+- `src/my_isam.c` — τον driver (`./bin/myisam`)
+- `include/io_counter.h` και `src/io_counter.c` — τον μετρητή προσπελάσεων μπλοκ
+- στο `src/hp_file.c` προστέθηκε η `HP_GetBlockRecords`
 
-### Συναρτήσεις API
-* `ISAM_CreateIndex(const char *fileName, const char *attrName, const int attrLen)`: Δημιουργεί 
-`<fileName>-<attrName>.isam` και αρχικοποιεί το πρώτο μπλοκ μεταδεδομένων.
+## Δομή του project
 
+- `include/` — τα αρχεία κεφαλίδας
+- `src/` — η υλοποίηση και οι drivers
+- `examples/` — παράδειγμα χρήσης της libbf
+- `lib/` — η δοσμένη βιβλιοθήκη επιπέδου μπλοκ
+- `inputs/` — τα αρχεία εισόδου
+- `build/` — τα object files της μεταγλώττισης
+- `bin/` — τα εκτελέσιμα
+- `DBs/` — τα αρχεία βάσης που δημιουργούνται κατά την εκτέλεση
 
-* `ISAM_DestroyIndex(const char *IndexFileName)`: Διαγράφει το αρχείο ευρετηρίου εφόσον δεν υπάρχουν ενεργά
- ανοίγματα/λειτουργίες.
+Οι κατάλογοι `build/`, `bin/` και `DBs/` δημιουργούνται αυτόματα από το `Makefile`,
+εφόσον δεν υπάρχουν.
 
+## Μεταγλώττιση
 
-* `ISAM_OpenIndexFile(const char *IndexFileName, int *IndexFileDesc)`: Ανοίγει το αρχείο, ελέγχει τα 
-μεταδεδομένα και επιστρέφει το `IndexFileDesc`.
+Η βιβλιοθήκη `libbf.so` υπάρχει μόνο για Linux. Για να μεταγλωττίσετε όλα τα
+εκτελέσιμα:
 
+```bash
+make
+```
 
-* `ISAM_CloseIndexFile(int IndexFileDesc)`: Κλείνει το ανοιχτό αρχείο ευρετηρίου `IndexFileDesc`.
+Για ένα μόνο εκτελέσιμο:
 
+```bash
+make isam      # δημιουργεί το ./bin/myisam (ο driver της Άσκησης 2)
+make myheap    # δημιουργεί το ./bin/myheap (ο driver της Άσκησης 1)
+make bf        # δημιουργεί το ./bin/bf_main
+```
 
-* `ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entryBlockID)`: Εισάγει ζεύγος `(entryValue, 
-entryBlockID)` στο τέλος του ευρετηρίου όσο δεν είναι ταξινομημένο.
+## Εκτέλεση
 
+Οι εντολές εκτελούνται **από τη ρίζα του project**, καθώς η βιβλιοθήκη
+(`lib/libbf.so`) εντοπίζεται με relative path.
 
-* `ISAM_SortAscending(int IndexFileDesc)`: Ταξινομεί αύξουσα τις καταχωρήσεις, δημιουργεί το directory και 
-θέτει `isSorted = true`.
+Δημιουργία σχέσης και ευρετηρίου από αρχείο εισόδου:
 
+```bash
+./bin/myisam -i inputs/records.txt -r DBs/records -d 0
+```
 
-* `ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlokID)`: Επιστρέφει στο 
-`retBlokID` το επόμενο `blockID` που ικανοποιεί τη σύγκριση με `value` (`1`: `==`, `2`: `<`, `3`: `>`), ή 
-`ISAM_EOVAL` όταν τελειώσουν τα αποτελέσματα.
+Ευρετήριο πάνω σε σχέση που υπάρχει ήδη:
 
+```bash
+./bin/myisam -r DBs/records -d 4
+```
 
-* `ISAM_PrintError(char *ErrorString)`: Εκτυπώνει περιγραφή σφάλματος στο `stderr`.
+Αναζήτηση μέσω ευρετηρίου και σειριακή αναζήτηση στον σωρό:
 
+```bash
+./bin/myisam -r DBs/records -x DBs/records-id.isam -o 1 -v 151
+./bin/myisam -r DBs/records -d 0 -o 1 -v 151
+```
 
-* `ISAM_Close()`: Απελευθερώνει τις βοηθητικές δομές του επιπέδου ISAM.
+| Σημαία | Σημασία |
+|---|---|
+| `-i` | αρχείο εισόδου με τις εγγραφές |
+| `-r` | όνομα του αρχείου δεδομένων (σχέσης) |
+| `-d` | domain του ευρετηρίου: 0 = id (default), 1 = firstname, 2 = lastname, 3 = postcode, 4 = city |
+| `-x` | το ευρετήριο, με όνομα `<σχέση>-<attr>.isam`. Χωρίς `-x` η αναζήτηση είναι σειριακή |
+| `-o` | 1 = EQUAL (default), 2 = LESS THAN, 3 = GREATER THAN |
+| `-v` | η τιμή του κλειδιού |
+| `-y` | τυπώνεται μόνο το πλήθος των εγγραφών |
+
+Στο τέλος κάθε εκτέλεσης τυπώνεται το `>> Total I/Os: N`.
+
+Γρήγορες δοκιμές:
+
+```bash
+make run                        # δημιουργία, αναζήτηση με ευρετήριο και σειριακά
+make run DOMAIN=4 VALUE=Athina  # άλλο domain και τιμή
+make run OP=2 VALUE=200         # LESS THAN
+make valgrind                   # τα ίδια κάτω από valgrind
+make run-heap                   # ο driver της Άσκησης 1
+```
+
+## Μορφή του αρχείου εισόδου
+
+Κάθε γραμμή περιέχει μία εγγραφή, με τα πεδία χωρισμένα με κενά και στη σειρά
+που έχουν στη δομή `Record`:
+
+```
+id firstname lastname postcode city
+151 Dimitra Stasinou 12376 Ioannina
+```
+
+Το αρχείο σωρού δεν επιβάλλει μοναδικότητα, οπότε μπορούν να υπάρχουν
+περισσότερες από μία εγγραφές με το ίδιο `id`.
+
+## Καθαρισμός
+
+```bash
+make clean
+```
+
+Διαγράφονται τα εκτελέσιμα από το `bin/`, τα object files από το `build/` και τα
+αρχεία βάσης από το `DBs/`. Οι ίδιοι οι κατάλογοι διατηρούνται.
