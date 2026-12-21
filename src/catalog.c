@@ -43,8 +43,9 @@ CAT_ErrorCode CAT_GetAttrInfo(const char *relName, const char *attrName,
 CAT_ErrorCode CAT_UpdateTableStats(const char *relName, int recordCount,
  int blockCount, int isOrdered, const char *orderedAttr) {
     return CAT_ERROR;
- }
+}
 
+///////////////////////////////////////////////////////////////////////////////////
 
 CAT_ErrorCode CAT_RegisterIndex(const IdxCatEntry *idx) {
     return CAT_ERROR;
@@ -58,7 +59,7 @@ CAT_ErrorCode CAT_DropIndex(const char *relName, const char *attrName) {
 CAT_ErrorCode CAT_GetIndexInfo(const char *relName, const char *attrName,
  IdxCatEntry *outIdx) {
     return CAT_ERROR;
- }
+}
 
 
 void CAT_Close() {

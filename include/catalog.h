@@ -1,7 +1,9 @@
 #ifndef CATALOG_H
 
+#define DBSH_SORT_BUFFERS 50
+
 typedef enum {CAT_OK, CAT_ERROR, CAT_NOTFOUND, CAT_EXISTS} CAT_ErrorCode;
-typedef enum { TYPE_INT = 0, TYPE_CHAR = 1 } AttrType;
+typedef enum { TYPE_INT = 0, TYPE_CHAR = 1, TYPE_FLOAT = 2} AttrType;
 
 typedef struct {
  char relName[20]; // Όνομα πίνακα (μοναδικό) 
